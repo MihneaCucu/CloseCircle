@@ -30,7 +30,10 @@ Debug builds allow plain HTTP only to `10.0.2.2` and `localhost` (`app/src/debug
 | Invite by email (owner and admin only), invitations you sent, invitations waiting for you | `POST` / `GET /groups/{id}/invitations`, `GET /invitations` |
 | Invitations: Acceptă / Refuză | the buttons only show a message: there is no accept or decline endpoint yet (SCRUM-13) |
 | Zones: list, create (name, center, radius), edit, turn on/off, delete | `GET` / `POST /groups/{id}/zones`, `PATCH` / `DELETE /groups/{id}/zones/{zoneId}`; only the owner and admins see the edit controls |
-| Zone alerts, and the "Mă anunță când" choices | **local sample data** (`PendingBackendData`) and choices kept on the phone: there is no notification endpoint yet |
+| Alerte: zone arrivals and departures | `GET /notifications`, refreshed with everything else (every 30 s while the app runs); opening the tab marks them read with `PATCH /notifications/{id}` |
+| Late alerts: "ÎNTÂRZIAT 30 MIN", "Primită 08:10 · eveniment real 07:40" | `data.delayed` and `data.eventAt` from the server; the list is ordered by when events happened |
+| Android notification for a new arrival/departure | Shown while the app process is running; tapping it opens Alerte. Asks for the notification permission on Android 13+. A closed app gets nothing until push (FCM) is added |
+| The "Mă anunță când" choices on a zone | kept on the phone only; every other member of the group is notified for now |
 
 The map style and tiles come from OpenFreeMap's public server (free, no key). That suits development; before real traffic, self-host the tiles or pick a paid provider (see the `shortcut:` note in `LiveMap.kt`). The app sends a `User-Agent` of its own and shows the "© OpenFreeMap · © OpenStreetMap" credit. The emulator needs internet access to load the map.
 
@@ -46,6 +49,36 @@ docker exec infra-postgres-1 psql -U closecircle -d closecircle -c \
 ```
 
 Then, as that user, `PUT /groups/{id}/me/sharing` with `{"sharingEnabled":true,"shareLiveLocation":true}` and `POST /groups/{id}/locations`. A recording earlier than the last sharing change is refused (`403 LOCATION_CONSENT_CHANGED`), so upload after turning sharing on.
+
+## Trying arrival and departure notifications
+
+The app does not upload the phone's location yet, so send points for the member who moves with the API. You need two accounts in the same group (see the previous section), sharing turned on for the one who moves, and a zone. Sign in on the emulator as the **other** member.
+
+An entry or exit needs **2 points** on the new side, and the very first 2 points only set where the member is. So: 2 points outside, then 2 points inside gives one "a ajuns la". Each point must be recorded after sharing was turned on and not in the future:
+
+```powershell
+$token = "<the moving member's accessToken>"
+$group = "<group id>"
+function Send-Point($lat, $lon) {
+  $body = @{ latitude = $lat; longitude = $lon; accuracyM = 15; recordedAt = (Get-Date).ToUniversalTime().ToString("o") } | ConvertTo-Json
+  Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/groups/$group/locations" `
+    -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body $body
+  Start-Sleep -Seconds 1
+}
+Send-Point 44.44 26.1025; Send-Point 44.44 26.1025      # outside: baseline
+Send-Point 44.4268 26.1025; Send-Point 44.4268 26.1025  # inside the zone: "a ajuns la"
+```
+
+Within 30 seconds the other member's phone shows the Android notification and the row in Alerte.
+
+To see a **late** alert, give the points a `recordedAt` from more than 15 minutes ago, as if the phone had been offline. A point may not be older than the moment sharing was last turned on, so turn sharing on first and wait, or (local database only) move that moment back:
+
+```sh
+docker exec infra-postgres-1 psql -U closecircle -d closecircle -c \
+  "update shares set updated_at = now() - interval '2 hours' where user_id = '<moving member id>'"
+```
+
+Then use `(Get-Date).ToUniversalTime().AddMinutes(-40).ToString("o")`, `-39`, `-38`, `-37` as the four `recordedAt` values. The alert shows "ÎNTÂRZIAT" with the real time, and it is listed below newer events.
 
 ## Tests and the coverage gate
 

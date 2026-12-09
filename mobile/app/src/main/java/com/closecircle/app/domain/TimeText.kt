@@ -44,3 +44,14 @@ fun whenText(t: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String 
         else -> "pe ${dayMonth.format(at)}, ${clock.format(at)}"
     }
 }
+
+/** Heading for a day in a list: "AZI", "IERI" or "14 NOV". */
+fun dayText(t: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val day = Instant.ofEpochMilli(t).atZone(zone).toLocalDate()
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    return when (day) {
+        today -> "AZI"
+        today.minusDays(1) -> "IERI"
+        else -> dayMonth.format(day).uppercase(Locale.forLanguageTag("ro")).trimEnd('.')
+    }
+}

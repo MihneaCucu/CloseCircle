@@ -1,5 +1,10 @@
 package com.closecircle.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -23,6 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,6 +69,8 @@ private fun Main(ui: UiState, vm: AppViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val c = Cc.colors
 
+    AskForNotifications()
+
     LaunchedEffect(ui.toast) {
         ui.toast?.let {
             snackbar.showSnackbar(it)
@@ -75,6 +84,14 @@ private fun Main(ui: UiState, vm: AppViewModel) {
         restoreState = true
     }
 
+    // A tapped arrival/departure notification opens the Alerte tab.
+    LaunchedEffect(ui.openAlerts) {
+        if (ui.openAlerts) {
+            go(Dest.ALERTS.route)
+            vm.alertsOpened()
+        }
+    }
+
     Scaffold(
         containerColor = c.bg,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -86,7 +103,7 @@ private fun Main(ui: UiState, vm: AppViewModel) {
                         selected = selected,
                         onClick = { go(d.route) },
                         icon = {
-                            BadgedBox(badge = { if (d == Dest.ALERTS && ui.invites.isNotEmpty()) Badge(containerColor = c.red) }) {
+                            BadgedBox(badge = { if (d == Dest.ALERTS && ui.alertsBadge) Badge(containerColor = c.red) }) {
                                 when (d) {
                                     Dest.MAP -> Icon(Icons.Outlined.LocationOn, null)
                                     Dest.SHARE -> Icon(Icons.Outlined.Lock, null)
@@ -115,6 +132,19 @@ private fun Main(ui: UiState, vm: AppViewModel) {
                 composable(Dest.ALERTS.route) { AlertsScreen(ui, vm, openSettings) }
                 composable(SETTINGS) { SettingsScreen(ui, vm, onBack = { nav.popBackStack() }) }
             }
+        }
+    }
+}
+
+/** Android 13+ asks before an app may show notifications. Asked once after sign-in; a "no" is respected. */
+@Composable
+private fun AskForNotifications() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

@@ -12,6 +12,10 @@ import com.closecircle.app.data.api.LatestLocationDto
 import com.closecircle.app.data.api.LocationDto
 import com.closecircle.app.data.api.ReceivedInvitationDto
 import com.closecircle.app.data.api.SharedGroupDto
+import com.closecircle.app.data.AlertItem
+import com.closecircle.app.data.AlertNotifier
+import com.closecircle.app.data.api.NotificationDataDto
+import com.closecircle.app.data.api.NotificationDto
 import com.closecircle.app.data.api.CenterDto
 import com.closecircle.app.data.api.ZoneDto
 import com.closecircle.app.domain.ZoneForm
@@ -47,7 +51,12 @@ class AppViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun vm() = AppViewModel(api, AppRepository(api), Session(store), UserPrefs(prefsStore), clock = { NOW }, pollMs = null)
+    private val shown = mutableListOf<List<AlertItem>>()
+
+    private fun vm() = AppViewModel(
+        api, AppRepository(api), Session(store), UserPrefs(prefsStore), clock = { NOW }, pollMs = null,
+        notifier = AlertNotifier { shown += it },
+    )
 
     private fun signedIn(): AppViewModel {
         store.token = "saved"
@@ -391,6 +400,87 @@ class AppViewModelTest {
         val v = signedIn()
         v.selectGroup("g2")
         assertFalse(v.ui.value.group!!.canManageZones)
+    }
+
+    private fun entry(id: String, name: String = "Ana", read: Boolean = false) =
+        NotificationDto(id, "g1", "ZONE_ENTRY", "2026-12-09T08:00:00Z", if (read) "2026-12-09T08:05:00Z" else null,
+            NotificationDataDto("u2", name, "z1", "Acasă", "2026-12-09T07:59:00Z"))
+
+    @Test
+    fun alertsComeFromTheServerWithTheGroupName() {
+        api.notifications = mutableListOf(entry("n1"))
+        val v = signedIn()
+        val a = v.ui.value.alerts.single()
+        assertEquals("Ana a ajuns la Acasă", a.sentence)
+        assertTrue(a.meta.endsWith("Familia"))
+        assertTrue(v.ui.value.alertsBadge)
+    }
+
+    @Test
+    fun onlyAlertsThatArriveLaterBecomeSystemNotifications() {
+        api.notifications = mutableListOf(entry("old"))
+        val v = signedIn()
+        assertTrue(shown.isEmpty()) // what happened while the app was closed is only listed
+
+        api.notifications.add(0, entry("n2", "Mihai"))
+        api.notifications.add(0, entry("seen", read = true))
+        v.refresh()
+        assertEquals(listOf(listOf("Mihai a ajuns la Acasă")), shown.map { list -> list.map { it.sentence } })
+
+        v.refresh() // nothing new: nothing shown again
+        assertEquals(1, shown.size)
+    }
+
+    @Test
+    fun openingTheAlertsMarksThemRead() {
+        api.notifications = mutableListOf(entry("n1"), entry("n2", read = true))
+        val v = signedIn()
+        v.markAlertsRead()
+        assertTrue(v.ui.value.alerts.none { it.unread })
+        assertFalse(v.ui.value.alertsBadge)
+        assertEquals(listOf("read n1"), api.calls.filter { it.startsWith("read") }) // only the unread one
+        v.markAlertsRead()
+        assertEquals(1, api.calls.count { it.startsWith("read") }) // nothing left to send
+    }
+
+    @Test
+    fun aServerWithoutNotificationRoutesDoesNotBreakTheRest() {
+        api.failNotifications = ApiException(404, null)
+        val v = signedIn()
+        assertEquals(2, v.ui.value.groups.size)
+        assertTrue(v.ui.value.alerts.isEmpty())
+        assertNull(v.ui.value.toast)
+        api.failNotifications = ApiException(401, null)
+        v.refresh()
+        assertTrue(v.ui.value.auth is Auth.SignedOut)
+    }
+
+    @Test
+    fun anExpiredSessionWhileMarkingReadSignsOut() {
+        api.notifications = mutableListOf(entry("n1"))
+        val v = signedIn()
+        api.failNext = ApiException(401, null)
+        v.markAlertsRead()
+        assertTrue(v.ui.value.auth is Auth.SignedOut)
+    }
+
+    @Test
+    fun signingOutForgetsWhichAlertsWereSeen() {
+        api.notifications = mutableListOf(entry("n1"))
+        val v = signedIn()
+        v.signOut()
+        assertTrue(v.ui.value.alerts.isEmpty())
+        v.signIn("ana@b.ro", "parola")
+        assertTrue(shown.isEmpty()) // after signing in again, the first load is quiet again
+    }
+
+    @Test
+    fun aTappedNotificationOpensTheAlertsOnce() {
+        val v = signedIn()
+        v.openAlerts()
+        assertTrue(v.ui.value.openAlerts)
+        v.alertsOpened()
+        assertFalse(v.ui.value.openAlerts)
     }
 
     @Test

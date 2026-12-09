@@ -11,6 +11,7 @@ import com.closecircle.app.data.api.CreateZoneRequest
 import com.closecircle.app.data.api.GroupDto
 import com.closecircle.app.data.api.InvitationDto
 import com.closecircle.app.data.api.LatestLocationDto
+import com.closecircle.app.data.api.NotificationDto
 import com.closecircle.app.data.api.ReceivedInvitationDto
 import com.closecircle.app.data.api.SharedGroupDto
 import com.closecircle.app.data.api.SharingDto
@@ -44,6 +45,10 @@ class FakeApi : CloseCircleApi {
     var received = mutableListOf<ReceivedInvitationDto>()
     var sent = mutableMapOf<String, List<InvitationDto>>()
     var zones = mutableMapOf<String, MutableList<ZoneDto>>()
+    var notifications = mutableListOf<NotificationDto>()
+
+    /** Fails only the notification list, to prove a server without notification routes does not break the rest. */
+    var failNotifications: ApiException? = null
     var failNext: ApiException? = null
 
     /** Fails only the zone list, to prove a server without zone routes does not break the rest. */
@@ -147,6 +152,19 @@ class FakeApi : CloseCircleApi {
             radiusM = change.radiusM ?: z.radiusM,
             enabled = change.enabled ?: z.enabled,
         ).also { list[i] = it }
+    }
+
+    override suspend fun notifications(): List<NotificationDto> {
+        call("notifications")
+        failNotifications?.let { throw it }
+        return notifications.toList()
+    }
+
+    override suspend fun markNotificationRead(notificationId: String): NotificationDto {
+        call("read $notificationId")
+        val i = notifications.indexOfFirst { it.notificationId == notificationId }.takeIf { it >= 0 }
+            ?: throw ApiException(404, "NOTIFICATION_NOT_FOUND")
+        return notifications[i].copy(readAt = notifications[i].readAt ?: "2026-12-09T12:00:00Z").also { notifications[i] = it }
     }
 
     override suspend fun deleteZone(groupId: String, zoneId: String) {

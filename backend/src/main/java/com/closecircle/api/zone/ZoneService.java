@@ -83,7 +83,13 @@ public class ZoneService {
         access.requireOwnerOrAdmin(groupId, callerId);
         Zone zone = zones.findByIdAndGroupId(zoneId, groupId).orElseThrow(ZoneNotFoundException::new);
         zone.apply(change);
-        return zones.saveAndFlush(zone).toResponse();
+        ZoneResponse saved = zones.saveAndFlush(zone).toResponse();
+        if (change.latitude() != null || change.radiusM() != null || change.enabled() != null) {
+            // Who is inside was worked out for the old circle. Start again, quietly: the next points set a new
+            // baseline, so moving a zone onto someone does not announce that they "arrived".
+            jdbc.update("DELETE FROM zone_presence WHERE zone_id = ?", zoneId);
+        }
+        return saved;
     }
 
     @Transactional

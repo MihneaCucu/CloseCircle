@@ -39,6 +39,11 @@ interface CloseCircleApi {
 
     /** Owner or admin only. */
     suspend fun deleteZone(groupId: String, zoneId: String)
+
+    /** The caller's notifications, newest first. */
+    suspend fun notifications(): List<NotificationDto>
+
+    suspend fun markNotificationRead(notificationId: String): NotificationDto
 }
 
 class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
@@ -96,4 +101,13 @@ class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
 
     override suspend fun deleteZone(groupId: String, zoneId: String) =
         client.send("DELETE", "/api/v1/groups/$groupId/zones/$zoneId") { }
+
+    // shortcut: the newest 100 only; follow nextCursor when an older history is needed on the phone
+    override suspend fun notifications(): List<NotificationDto> =
+        client.send("GET", "/api/v1/notifications?limit=100") { json.decodeFromString<Page<NotificationDto>>(it).items }
+
+    override suspend fun markNotificationRead(notificationId: String): NotificationDto =
+        client.send("PATCH", "/api/v1/notifications/$notificationId", json.encodeToString(MarkReadRequest(read = true))) {
+            json.decodeFromString<NotificationDto>(it)
+        }
 }

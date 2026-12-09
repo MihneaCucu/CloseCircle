@@ -11,6 +11,9 @@ import com.closecircle.app.data.api.LatestLocationDto
 import com.closecircle.app.data.api.LocationDto
 import com.closecircle.app.data.api.ReceivedInvitationDto
 import com.closecircle.app.data.api.SharedGroupDto
+import com.closecircle.app.data.api.NotificationDataDto
+import com.closecircle.app.data.api.NotificationDto
+import com.closecircle.app.data.AlertKind
 import com.closecircle.app.data.api.CenterDto
 import com.closecircle.app.data.api.ZoneDto
 import java.time.Instant
@@ -165,6 +168,89 @@ class RepositoryTest {
         assertEquals("EXPIRED", sent.status)
         repo.invite("g1", "elena@b.ro")
         assertTrue(api.calls.contains("invite g1 elena@b.ro"))
+    }
+
+    @Test
+    fun zoneNotificationsBecomeAlertsWithMemberZoneAndTime() = runBlocking {
+        val data = NotificationDataDto("u2", "Ana", "z1", "Acasă", "2026-12-09T07:52:00Z")
+        api.notifications = mutableListOf(
+            NotificationDto("n2", "g1", "ZONE_EXIT", "2026-12-09T08:10:00Z", "2026-12-09T08:11:00Z", data.copy(displayName = "Mihai", zoneName = "Școala")),
+            NotificationDto("n1", "g1", "ZONE_ENTRY", "2026-12-09T07:53:00Z", null, data),
+            NotificationDto("n0", "g1", "SOMETHING_NEW", "2026-12-09T07:00:00Z", null),
+            NotificationDto("n9", "gone", "ZONE_ENTRY", "2026-12-09T06:00:00Z", null, NotificationDataDto()),
+        )
+        val alerts = repo.alerts(mapOf("g1" to "Familia"))
+        assertEquals(listOf("n2", "n1", "n9"), alerts.map { it.id }) // unknown types are left out
+
+        val exit = alerts[0]
+        assertEquals(AlertKind.LEAVE, exit.kind)
+        assertEquals("Mihai a plecat de la Școala", exit.sentence)
+        assertFalse(exit.unread)
+
+        val entry = alerts[1]
+        assertEquals(AlertKind.ARRIVE, entry.kind)
+        assertEquals("Ana a ajuns la Acasă", entry.sentence)
+        assertEquals(Instant.parse("2026-12-09T07:52:00Z").toEpochMilli(), entry.at) // the event time, not createdAt
+        assertTrue(entry.meta.endsWith(" · Familia"))
+        assertTrue(entry.unread)
+
+        // Missing data and an unknown group still give a readable row.
+        val bare = alerts[2]
+        assertEquals("Un membru a ajuns la o zonă", bare.sentence)
+        assertFalse(bare.meta.contains("·"))
+        assertEquals(Instant.parse("2026-12-09T06:00:00Z").toEpochMilli(), bare.at)
+
+        repo.markAlertRead("n1")
+        assertTrue("read n1" in api.calls)
+    }
+
+    @Test
+    fun aLateNotificationIsMarkedAndShowsBothTimes() = runBlocking {
+        val zone = java.time.ZoneId.systemDefault()
+        fun clock(iso: String) = java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(Instant.parse(iso).atZone(zone))
+        api.notifications = mutableListOf(
+            NotificationDto("late", "g1", "ZONE_ENTRY", "2026-12-09T08:10:00Z", null,
+                NotificationDataDto("u2", "Ana", "z1", "Acasă", "2026-12-09T07:40:00Z", delayed = true)),
+        )
+        val a = repo.alerts(mapOf("g1" to "Familia")).single()
+        assertTrue(a.delayed)
+        assertEquals(30, a.delayMin)
+        assertEquals(Instant.parse("2026-12-09T07:40:00Z").toEpochMilli(), a.at)
+        assertEquals("Primită ${clock("2026-12-09T08:10:00Z")} · eveniment real ${clock("2026-12-09T07:40:00Z")} · Familia", a.meta)
+    }
+
+    @Test
+    fun theServerFlagDecidesAndOldNotificationsUseTheSameRule() = runBlocking {
+        fun n(id: String, created: String, event: String, delayed: Boolean?) =
+            NotificationDto(id, "g1", "ZONE_EXIT", created, null, NotificationDataDto("u2", "Ana", "z1", "Acasă", event, delayed))
+        api.notifications = mutableListOf(
+            n("flagged", "2026-12-09T09:00:00Z", "2026-12-09T08:59:00Z", true),       // the server's word wins
+            n("old-15", "2026-12-09T08:15:00Z", "2026-12-09T08:00:00Z", null),       // exactly 15 min: on time
+            n("old-15s", "2026-12-09T07:15:30Z", "2026-12-09T07:00:00Z", null),      // 15.5 min: delayed
+            n("not", "2026-12-09T06:40:00Z", "2026-12-09T06:00:00Z", false),
+        )
+        val byId = repo.alerts(emptyMap()).associateBy { it.id }
+        assertTrue(byId.getValue("flagged").delayed)
+        assertFalse(byId.getValue("old-15").delayed)
+        assertEquals(0, byId.getValue("old-15").delayMin)
+        assertTrue(byId.getValue("old-15s").delayed)
+        assertEquals(15, byId.getValue("old-15s").delayMin)
+        assertFalse(byId.getValue("not").delayed)
+        assertFalse(byId.getValue("not").meta.contains("Primită"))
+    }
+
+    @Test
+    fun alertsAreOrderedByWhenTheyHappened() = runBlocking {
+        fun n(id: String, created: String, event: String) =
+            NotificationDto(id, "g1", "ZONE_ENTRY", created, null, NotificationDataDto("u2", "Ana", "z1", "Acasă", event))
+        // An older server listed them by creation time: the late one first.
+        api.notifications = mutableListOf(
+            n("late", "2026-12-09T08:10:00Z", "2026-12-09T07:40:00Z"),
+            n("exit", "2026-12-09T08:00:00Z", "2026-12-09T07:59:00Z"),
+            n("entry", "2026-12-09T08:00:00Z", "2026-12-09T07:59:00Z"),
+        )
+        // Newest event first; the two with the same time keep the server's order.
+        assertEquals(listOf("exit", "entry", "late"), repo.alerts(emptyMap()).map { it.id })
     }
 
     @Test

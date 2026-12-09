@@ -7,12 +7,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.closecircle.app.CloseCircleApp
 import com.closecircle.app.data.AlertItem
+import com.closecircle.app.data.AlertNotifier
 import com.closecircle.app.data.AppRepository
 import com.closecircle.app.data.DurId
 import com.closecircle.app.data.Group
 import com.closecircle.app.data.Invite
 import com.closecircle.app.data.Member
-import com.closecircle.app.data.PendingBackendData
 import com.closecircle.app.data.SentInvite
 import com.closecircle.app.data.Session
 import com.closecircle.app.data.UserPrefs
@@ -54,13 +54,19 @@ data class UiState(
     val invites: List<Invite> = emptyList(),
     /** Invitations sent from the selected group; only loaded for its owner or admins. */
     val sent: List<SentInvite> = emptyList(),
+    /** Zone arrivals and departures for the signed-in user, newest first, from the backend. */
     val alerts: List<AlertItem> = emptyList(),
+    /** Set when the user tapped a system notification: the app should open the Alerte tab. */
+    val openAlerts: Boolean = false,
     /** Zones of the selected group, from the backend. */
     val zones: List<Zone> = emptyList(),
     /** Which arrivals/departures the user wants to hear about ("zoneId-memberId-in|out"). Kept on the phone for now. */
     val zoneNotify: Set<String> = emptySet(),
 ) {
     val group: Group? get() = groups.firstOrNull { it.id == groupId }
+
+    /** Something on the Alerte tab needs attention: an invitation or an alert not seen yet. */
+    val alertsBadge: Boolean get() = invites.isNotEmpty() || alerts.any { it.unread }
 }
 
 class AppViewModel(
@@ -70,10 +76,13 @@ class AppViewModel(
     private val prefs: UserPrefs,
     private val clock: () -> Long = System::currentTimeMillis,
     pollMs: Long? = POLL_MS,
+    private val notifier: AlertNotifier = AlertNotifier { },
 ) : ViewModel() {
-    private val _ui = MutableStateFlow(
-        UiState(now = clock(), alerts = PendingBackendData.alerts()),
-    )
+    private val _ui = MutableStateFlow(UiState(now = clock()))
+
+    /** Alerts already known to this session; only the ones that appear later become system notifications. */
+    private val seenAlerts = mutableSetOf<String>()
+    private var alertsLoaded = false
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
     init {
@@ -128,7 +137,9 @@ class AppViewModel(
     fun signOut(message: String? = null) {
         viewModelScope.launch {
             session.signOut()
-            _ui.update { UiState(auth = Auth.SignedOut(error = message), elder = it.elder, now = clock(), alerts = PendingBackendData.alerts()) }
+            _ui.update { UiState(auth = Auth.SignedOut(error = message), elder = it.elder, now = clock()) }
+            seenAlerts.clear()
+            alertsLoaded = false
         }
     }
 
@@ -151,7 +162,46 @@ class AppViewModel(
         }
         refreshInvites()
         refreshZones()
+        refreshAlerts()
     }
+
+    /**
+     * Separate too, so a server without notification routes still shows everything else.
+     * The first answer after sign-in only fills the list: what happened while the app was closed is shown there,
+     * not as a burst of system notifications. Later answers announce each new unread alert once.
+     */
+    private suspend fun refreshAlerts() {
+        try {
+            val alerts = repo.alerts(_ui.value.groups.associate { it.id to it.name })
+            val fresh = alerts.filter { it.unread && it.id !in seenAlerts }
+            if (alertsLoaded && fresh.isNotEmpty()) notifier.show(fresh)
+            seenAlerts += alerts.map { it.id }
+            alertsLoaded = true
+            _ui.update { it.copy(alerts = alerts) }
+        } catch (e: ApiException) {
+            if (e.unauthorized) handle(e)
+        }
+    }
+
+    /** Called while the Alerte screen is shown: everything listed there now counts as seen. */
+    fun markAlertsRead() {
+        val unread = _ui.value.alerts.filter { it.unread }.map { it.id }
+        if (unread.isEmpty()) return
+        // Shown as read at once; if a request fails, the next refresh brings the true state back.
+        _ui.update { s -> s.copy(alerts = s.alerts.map { if (it.id in unread) it.copy(unread = false) else it }) }
+        viewModelScope.launch {
+            try {
+                unread.forEach { repo.markAlertRead(it) }
+            } catch (e: ApiException) {
+                if (e.unauthorized) handle(e)
+            }
+        }
+    }
+
+    /** A system notification was tapped. */
+    fun openAlerts() = _ui.update { it.copy(openAlerts = true) }
+
+    fun alertsOpened() = _ui.update { it.copy(openAlerts = false) }
 
     /** Separate as well, so a server without zone routes still shows groups, members and invitations. */
     private suspend fun refreshZones() {
@@ -307,7 +357,7 @@ class AppViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as CloseCircleApp
-                AppViewModel(app.api, app.repository, app.session, app.prefs)
+                AppViewModel(app.api, app.repository, app.session, app.prefs, notifier = app.notifier)
             }
         }
     }

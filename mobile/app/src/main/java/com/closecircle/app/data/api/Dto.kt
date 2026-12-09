@@ -121,3 +121,30 @@ data class UpdateZoneRequest(
     val radiusM: Int? = null,
     val enabled: Boolean? = null,
 )
+
+/** `data` of a zone event. Optional fields, because other notification types will carry other data. */
+@Serializable
+data class NotificationDataDto(
+    val memberId: String? = null,
+    val displayName: String? = null,
+    val zoneId: String? = null,
+    val zoneName: String? = null,
+    val eventAt: String? = null,
+    /** Set by the server when the notification was created more than 15 minutes after the event (T-16). */
+    val delayed: Boolean? = null,
+)
+
+/** A stored notification (docs/api-contract.md, "Notifications"). [type] is ZONE_ENTRY or ZONE_EXIT for now. */
+@Serializable
+data class NotificationDto(
+    val notificationId: String,
+    val groupId: String? = null,
+    val type: String,
+    val createdAt: String,
+    val readAt: String? = null,
+    val data: NotificationDataDto = NotificationDataDto(),
+)
+
+/** No default value on purpose: the client's Json leaves out fields that hold their default, which would send `{}`. */
+@Serializable
+data class MarkReadRequest(val read: Boolean)

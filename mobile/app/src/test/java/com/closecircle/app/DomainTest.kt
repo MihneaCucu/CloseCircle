@@ -9,6 +9,7 @@ import com.closecircle.app.domain.initialsOf
 import com.closecircle.app.domain.isDelayed
 import com.closecircle.app.domain.leftText
 import com.closecircle.app.domain.lengthText
+import com.closecircle.app.domain.dayText
 import com.closecircle.app.domain.whenText
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -73,6 +74,10 @@ class DomainTest {
         assertEquals("la 16:00", whenText(sameDay, now, zone))
         assertEquals("mâine la 08:05", whenText(nextDay, now, zone))
         assertTrue(whenText(later, now, zone).startsWith("pe 14 "))
+        val yesterday = ZonedDateTime.of(2026, 11, 8, 23, 0, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals("AZI", dayText(sameDay, now, zone))
+        assertEquals("IERI", dayText(yesterday, now, zone))
+        assertTrue(dayText(later, now, zone).startsWith("14 "))
     }
 
     @Test
