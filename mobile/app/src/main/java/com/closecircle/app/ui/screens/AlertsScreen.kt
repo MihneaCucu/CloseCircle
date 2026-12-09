@@ -26,6 +26,11 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.closecircle.app.data.AlertItem
 import com.closecircle.app.data.AlertKind
+import com.closecircle.app.domain.dayText
 import com.closecircle.app.domain.isDelayed
 import com.closecircle.app.domain.leftText
 import com.closecircle.app.ui.AppViewModel
@@ -49,10 +55,19 @@ import com.closecircle.app.ui.PillButton
 import com.closecircle.app.ui.UiState
 import com.closecircle.app.ui.theme.Cc
 
-// Invitations come from the backend; zone alerts are not served yet and come from PendingBackendData.
+// Invitations and zone arrivals/departures both come from the backend.
 @Composable
 fun AlertsScreen(ui: UiState, vm: AppViewModel, onSettings: () -> Unit) {
     val c = Cc.colors
+    // Alerts that were unread when they reached this screen keep a "NOU" mark while the user stays here.
+    var fresh by remember { mutableStateOf(emptySet<String>()) }
+    val unread = ui.alerts.filter { it.unread }.map { it.id }
+    LaunchedEffect(unread) {
+        if (unread.isNotEmpty()) {
+            fresh = fresh + unread
+            vm.markAlertsRead()
+        }
+    }
     LazyColumn(Modifier.fillMaxSize().background(c.bg), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 24.dp)) {
         item {
             Row(Modifier.statusBarsPadding().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -74,17 +89,27 @@ fun AlertsScreen(ui: UiState, vm: AppViewModel, onSettings: () -> Unit) {
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
-        items(ui.alerts, key = { it.id }) { a ->
-            if (a.id == ui.alerts.first().id) Cap("AZI", Modifier.padding(top = 12.dp, bottom = 8.dp))
-            if (a.id == "a4") Cap("IERI", Modifier.padding(top = 16.dp, bottom = 8.dp))
-            AlertRow(a)
-            Spacer(Modifier.height(10.dp))
+        if (ui.alerts.isEmpty()) item {
+            Text(
+                "Nicio alertă. Când un membru ajunge într-o zonă a grupului sau pleacă din ea, apare aici.",
+                Modifier.padding(top = 12.dp), color = c.muted, fontSize = 15.sp, lineHeight = 21.sp,
+            )
+        }
+        ui.alerts.forEachIndexed { i, a ->
+            val day = dayText(a.at, ui.now)
+            if (i == 0 || dayText(ui.alerts[i - 1].at, ui.now) != day) item(key = "day-$day-$i") {
+                Cap(day, Modifier.padding(top = 12.dp, bottom = 8.dp))
+            }
+            item(key = a.id) {
+                AlertRow(a, isNew = a.id in fresh)
+                Spacer(Modifier.height(10.dp))
+            }
         }
     }
 }
 
 @Composable
-private fun AlertRow(a: AlertItem) {
+private fun AlertRow(a: AlertItem, isNew: Boolean) {
     val c = Cc.colors
     val (bg, fg, icon) = when (a.kind) {
         AlertKind.ARRIVE -> Triple(c.accentSoft, c.accentFg, Icons.AutoMirrored.Outlined.ArrowForward)
@@ -108,6 +133,13 @@ private fun AlertRow(a: AlertItem) {
                     color = c.text, fontSize = 15.sp, lineHeight = 20.sp,
                 )
                 Text(a.meta, color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                if (isNew) {
+                    Text(
+                        "NOU",
+                        Modifier.padding(top = 6.dp).clip(CircleShape).background(c.accentSoft).padding(horizontal = 10.dp, vertical = 4.dp),
+                        color = c.accentFg, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold,
+                    )
+                }
                 if (isDelayed(a.delayMin)) {
                     Text(
                         "ÎNTÂRZIAT ${a.delayMin} MIN",

@@ -11,6 +11,9 @@ import com.closecircle.app.data.api.LatestLocationDto
 import com.closecircle.app.data.api.LocationDto
 import com.closecircle.app.data.api.ReceivedInvitationDto
 import com.closecircle.app.data.api.SharedGroupDto
+import com.closecircle.app.data.api.NotificationDataDto
+import com.closecircle.app.data.api.NotificationDto
+import com.closecircle.app.data.AlertKind
 import com.closecircle.app.data.api.CenterDto
 import com.closecircle.app.data.api.ZoneDto
 import java.time.Instant
@@ -165,6 +168,40 @@ class RepositoryTest {
         assertEquals("EXPIRED", sent.status)
         repo.invite("g1", "elena@b.ro")
         assertTrue(api.calls.contains("invite g1 elena@b.ro"))
+    }
+
+    @Test
+    fun zoneNotificationsBecomeAlertsWithMemberZoneAndTime() = runBlocking {
+        val data = NotificationDataDto("u2", "Ana", "z1", "Acasă", "2026-12-09T07:52:00Z")
+        api.notifications = mutableListOf(
+            NotificationDto("n2", "g1", "ZONE_EXIT", "2026-12-09T08:10:00Z", "2026-12-09T08:11:00Z", data.copy(displayName = "Mihai", zoneName = "Școala")),
+            NotificationDto("n1", "g1", "ZONE_ENTRY", "2026-12-09T07:53:00Z", null, data),
+            NotificationDto("n0", "g1", "SOMETHING_NEW", "2026-12-09T07:00:00Z", null),
+            NotificationDto("n9", "gone", "ZONE_ENTRY", "2026-12-09T06:00:00Z", null, NotificationDataDto()),
+        )
+        val alerts = repo.alerts(mapOf("g1" to "Familia"))
+        assertEquals(listOf("n2", "n1", "n9"), alerts.map { it.id }) // unknown types are left out
+
+        val exit = alerts[0]
+        assertEquals(AlertKind.LEAVE, exit.kind)
+        assertEquals("Mihai a plecat de la Școala", exit.sentence)
+        assertFalse(exit.unread)
+
+        val entry = alerts[1]
+        assertEquals(AlertKind.ARRIVE, entry.kind)
+        assertEquals("Ana a ajuns la Acasă", entry.sentence)
+        assertEquals(Instant.parse("2026-12-09T07:52:00Z").toEpochMilli(), entry.at) // the event time, not createdAt
+        assertTrue(entry.meta.endsWith(" · Familia"))
+        assertTrue(entry.unread)
+
+        // Missing data and an unknown group still give a readable row.
+        val bare = alerts[2]
+        assertEquals("Un membru a ajuns la o zonă", bare.sentence)
+        assertFalse(bare.meta.contains("·"))
+        assertEquals(Instant.parse("2026-12-09T06:00:00Z").toEpochMilli(), bare.at)
+
+        repo.markAlertRead("n1")
+        assertTrue("read n1" in api.calls)
     }
 
     @Test

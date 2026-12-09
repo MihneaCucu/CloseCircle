@@ -210,6 +210,25 @@ class ApiTest {
     }
 
     @Test
+    fun notificationsUseTheRoutesAndShapesOfTheBackend() = runBlocking {
+        val n = """{"notificationId":"n1","groupId":"g1","type":"ZONE_ENTRY","createdAt":"2026-12-09T08:00:00Z","readAt":null,"data":{"memberId":"u2","displayName":"Ana","zoneId":"z1","zoneName":"Acasă","eventAt":"2026-12-09T07:59:00Z"}}"""
+        server.enqueue(json("""{"items":[$n],"nextCursor":null}"""))
+        server.enqueue(json(n.replace("\"readAt\":null", "\"readAt\":\"2026-12-09T08:05:00Z\"")))
+
+        val item = api.notifications().single()
+        assertEquals("Ana", item.data.displayName)
+        assertEquals("2026-12-09T07:59:00Z", item.data.eventAt)
+        assertNull(item.readAt)
+        assertEquals("/api/v1/notifications?limit=100", server.takeRequest().path)
+
+        assertEquals("2026-12-09T08:05:00Z", api.markNotificationRead("n1").readAt)
+        val patch = server.takeRequest()
+        assertEquals("PATCH", patch.method)
+        assertEquals("/api/v1/notifications/n1", patch.path)
+        assertEquals("""{"read":true}""", patch.body.readUtf8())
+    }
+
+    @Test
     fun anInvitationConflictKeepsItsCode() = runBlocking {
         server.enqueue(json("""{"code":"ALREADY_MEMBER","title":"Already a member","status":409}""", 409))
         try {

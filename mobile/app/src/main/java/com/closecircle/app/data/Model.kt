@@ -50,8 +50,7 @@ data class Zone(
     val enabled: Boolean,
 )
 
-// The types below are not served by the backend yet (no notification endpoints on dev).
-
+// STOP and EXPIRED are drawn by the Alerte screen but not sent by the backend yet; zone events are.
 enum class AlertKind { ARRIVE, LEAVE, STOP, EXPIRED }
 
 data class AlertItem(
@@ -63,4 +62,15 @@ data class AlertItem(
     val tail: String,
     val meta: String,
     val delayMin: Int,
-)
+    /** When it happened (epoch milliseconds): for zone events, when the first point on the new side was recorded. */
+    val at: Long = 0,
+    val unread: Boolean = false,
+) {
+    /** One line for a system notification: "Ana a ajuns la Acasă". */
+    val sentence: String get() = who + verb + what + tail
+}
+
+/** Shows new alerts outside the app (Android notifications). Replaced by a fake in tests. */
+fun interface AlertNotifier {
+    fun show(alerts: List<AlertItem>)
+}

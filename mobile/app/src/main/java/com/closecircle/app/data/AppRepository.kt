@@ -4,7 +4,9 @@ import com.closecircle.app.data.api.CenterDto
 import com.closecircle.app.data.api.CloseCircleApi
 import com.closecircle.app.data.api.CreateZoneRequest
 import com.closecircle.app.data.api.LatestLocationDto
+import com.closecircle.app.data.api.NotificationDto
 import com.closecircle.app.data.api.UpdateZoneRequest
+import com.closecircle.app.domain.clockText
 import com.closecircle.app.domain.durationOf
 import com.closecircle.app.domain.initialsOf
 import java.time.Instant
@@ -80,6 +82,38 @@ class AppRepository(private val api: CloseCircleApi) {
 
     suspend fun deleteZone(groupId: String, zoneId: String) {
         api.deleteZone(groupId, zoneId)
+    }
+
+    /**
+     * Zone notifications as rows of the Alerte screen, newest first. [groupNames] turns the group ID into a name;
+     * types the app does not know yet are left out rather than shown wrong.
+     */
+    suspend fun alerts(groupNames: Map<String, String>): List<AlertItem> = api.notifications().mapNotNull { it.toAlert(groupNames) }
+
+    suspend fun markAlertRead(id: String) {
+        api.markNotificationRead(id)
+    }
+
+    private fun NotificationDto.toAlert(groupNames: Map<String, String>): AlertItem? {
+        val kind = when (type) {
+            "ZONE_ENTRY" -> AlertKind.ARRIVE
+            "ZONE_EXIT" -> AlertKind.LEAVE
+            else -> return null
+        }
+        val at = Instant.parse(data.eventAt ?: createdAt).toEpochMilli()
+        val group = groupId?.let { groupNames[it] }
+        return AlertItem(
+            id = notificationId,
+            kind = kind,
+            who = data.displayName ?: "Un membru",
+            verb = if (kind == AlertKind.ARRIVE) " a ajuns la " else " a plecat de la ",
+            what = data.zoneName ?: "o zonă",
+            tail = "",
+            meta = listOfNotNull(clockText(at), group).joinToString(" · "),
+            delayMin = 0, // shortcut: the "delayed" mark is T-16; until then every event shows as on time
+            at = at,
+            unread = readAt == null,
+        )
     }
 
     private fun LatestLocationDto.toMember(now: Long): Member {

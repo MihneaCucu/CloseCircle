@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+import com.closecircle.api.zone.ZoneEventService;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -26,10 +27,12 @@ public class LocationUploadService {
 
     private final JdbcTemplate jdbc;
     private final LocationUploadPolicy policy;
+    private final ZoneEventService zoneEvents;
 
-    public LocationUploadService(JdbcTemplate jdbc, LocationUploadPolicy policy) {
+    public LocationUploadService(JdbcTemplate jdbc, LocationUploadPolicy policy, ZoneEventService zoneEvents) {
         this.jdbc = jdbc;
         this.policy = policy;
+        this.zoneEvents = zoneEvents;
     }
 
     @Transactional
@@ -90,6 +93,10 @@ public class LocationUploadService {
                 """, LOCATION, UUID.randomUUID(), groupId, userId, request.latitude(), request.longitude(),
                 request.accuracyM(), request.recordedAt().atOffset(ZoneOffset.UTC),
                 receivedAt.atOffset(ZoneOffset.UTC), uploadKey);
+        // Same transaction: if detecting zone events fails, the point is not stored either, so a retry redoes both.
+        // A retried upload returned above and is never processed twice.
+        zoneEvents.process(groupId, userId, location.latitude(), location.longitude(), location.accuracyM(),
+                location.recordedAt());
         return new Result(location, true);
     }
 }
