@@ -206,6 +206,25 @@ The database FK ensures the group and creator both exist, but does not itself en
 
 A partial index supports listing a recipient's unread notifications by newest first.
 
+`V5__zone_events.sql` (SCRUM-24) adds `dedupe_key VARCHAR(200)` with a unique constraint on `(recipient_user_id, dedupe_key)`, so one zone event is stored at most once per recipient, and an index on `(recipient_user_id, created_at DESC, notification_id DESC)` for paging. Zone events use the key `{type}:{zoneId}:{memberId}:{version}`.
+
+`V6__notification_event_order.sql` (SCRUM-25) adds `event_at TIMESTAMPTZ NOT NULL DEFAULT now()` (when the event happened; filled from `payload.eventAt` for existing rows) and `seq BIGINT` (identity, unique: insertion order). Notifications are listed by `(event_at DESC, seq DESC)`, with an index on `(recipient_user_id, event_at DESC, seq DESC)` that replaces V5's `created_at` index.
+
+### `zone_presence`
+
+Added by `V5__zone_events.sql` (SCRUM-24). One row per member and zone: where the member is relative to the zone, as confirmed by the anti-oscillation rule (2 consecutive points on the new side).
+
+| Column | Type | Rules / purpose |
+| --- | --- | --- |
+| `zone_id`, `user_id` | `UUID` | Primary key. `zone_id` cascades on zone deletion. |
+| `group_id` | `UUID` | With `user_id`, FK to `group_members`; cascades when the member leaves. |
+| `confirmed_state` | `VARCHAR(7)` | `INSIDE`, `OUTSIDE`, or `NULL` before the first confirmation (which sets a baseline and notifies nobody). |
+| `candidate_state`, `candidate_count`, `candidate_since` | | The side the latest points suggest, how many consecutive points, and when the first of them was recorded. All empty, or all set. |
+| `last_recorded_at` | `TIMESTAMPTZ` | Newest point taken into account; older points change nothing. |
+| `version` | `INTEGER` | Number of confirmed changes; part of the notification dedupe key. |
+
+Rows are deleted when a zone's center, radius or `enabled` flag changes, so the next points set a new baseline.
+
 ## Delete behavior
 
 - Deleting a group cascades to its memberships, invitations, and zones; shares and locations cascade through the membership FK. Notifications keep their row and have `group_id` set to `NULL`.

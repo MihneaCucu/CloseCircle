@@ -1,6 +1,6 @@
 # CloseCircle REST API contract
 
-**Status:** Draft v0.1 — proposed for review under SCRUM-42. Android, React, simulator, and backend owners must review the open decisions before client implementation. The `dev` baseline includes infrastructure health/info, latest-member-location reads and own-location uploads, with optional freshness/accuracy metadata. PRs #1-5 were reviewed and merged on 15 November 2026. The SCRUM-15 per-group sharing settings routes (`GET`/`PUT`/`DELETE /api/v1/groups/{groupId}/me/sharing` and `GET /api/v1/users/me/sharing`, SCRUM-15/16/17/18) are implemented on their feature branch. SCRUM-41 adds account registration and login (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`) and `GET /api/v1/users/me`; SCRUM-11 adds group creation and listing (`POST /api/v1/groups`, `GET /api/v1/groups`). SCRUM-12 adds invitations (`POST`/`GET /api/v1/groups/{groupId}/invitations` and `GET /api/v1/invitations`). Other business routes remain proposals until their owners integrate them.
+**Status:** Draft v0.1 — proposed for review under SCRUM-42. Android, React, simulator, and backend owners must review the open decisions before client implementation. The `dev` baseline includes infrastructure health/info, latest-member-location reads and own-location uploads, with optional freshness/accuracy metadata. PRs #1-5 were reviewed and merged on 15 November 2026. The SCRUM-15 per-group sharing settings routes (`GET`/`PUT`/`DELETE /api/v1/groups/{groupId}/me/sharing` and `GET /api/v1/users/me/sharing`, SCRUM-15/16/17/18) are implemented on their feature branch. SCRUM-41 adds account registration and login (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`) and `GET /api/v1/users/me`; SCRUM-11 adds group creation and listing (`POST /api/v1/groups`, `GET /api/v1/groups`). SCRUM-12 adds invitations (`POST`/`GET /api/v1/groups/{groupId}/invitations` and `GET /api/v1/invitations`). SCRUM-23 (T-12) adds zone management (`GET`/`POST /api/v1/groups/{groupId}/zones`, `PATCH`/`DELETE /api/v1/groups/{groupId}/zones/{zoneId}`). SCRUM-24 (T-13) adds arrival/departure notifications (`GET /api/v1/notifications`, `PATCH /api/v1/notifications/{notificationId}`). Other business routes remain proposals until their owners integrate them.
 
 For the merged SCRUM-19/20/21/22/43 location backend, use the [machine-readable integration contract](contracts/README.md). It records tested read/upload behavior, including configurable metadata, offset timestamp normalization, conservative consent checks and idempotent retries. It is a review draft; these routes are implemented in this checkout, while deployed availability and client acceptance must be checked separately. Its feature details take precedence over older location proposals below for integration testing, without implying team approval.
 
@@ -377,6 +377,14 @@ Precise coordinates, location payloads, authorization headers, and invitation to
 
 `GET /groups/{groupId}/zones` returns a page of zone objects. `PATCH /groups/{groupId}/zones/{zoneId}` accepts any non-empty subset of `name`, `center`, `radiusM`, and `enabled`, and returns the updated zone. `radiusM` must be an integer between 10 and 100000 inclusive, matching the initial database constraint. Example patch request: `{"center":{"latitude":12.3456,"longitude":-45.6789},"radiusM":500}`; success returns the complete updated `Zone` object shown above. `DELETE` returns `204`. Zone arrival/departure detection, hysteresis, offline behavior, and delivery are not implied by these CRUD routes; they belong to functional and live-update tasks.
 
+**Implemented in SCRUM-23 (T-12):**
+
+- Any current member can list the group's zones, newest first, with the standard `limit`/`cursor` pagination. Only `OWNER` and `ADMIN` can create, edit, or delete them (`403 INSUFFICIENT_ROLE` for a `MEMBER`). A non-member or unknown group gets `404 GROUP_NOT_FOUND`.
+- A zone ID that does not belong to the group in the path returns `404 ZONE_NOT_FOUND`, so a zone cannot be changed through another group's path.
+- `POST` requires `name`, `center` and `radiusM`; `enabled` is optional and defaults to `true`. `PATCH` accepts any non-empty subset; a sent `center` must contain both coordinates.
+- Bodies are checked strictly: unknown fields, `null` values, strings in number fields, and non-integer radii are rejected rather than coerced. Errors are `400 VALIDATION_ERROR` with one `errors[]` entry per field (`name`, `center`, `center.latitude`, `center.longitude`, `radiusM`, `enabled`, or the unknown field's name). Field codes are `REQUIRED`, `INVALID` (wrong JSON type), `INVALID_LENGTH` (name over 100 characters), `OUT_OF_RANGE`, and `UNKNOWN_FIELD`. Messages never repeat the submitted values.
+- `name` is trimmed before it is stored. `DELETE` returns `204` with no body. Deleting a group removes its zones.
+
 ### Notifications
 
 `GET /notifications?unreadOnly=true&limit=50` returns a `Page<Notification>` object. `PATCH /notifications/{notificationId}` accepts only `{"read":true}` and returns the updated notification; setting `read` false is not supported in v1. Example object:
@@ -398,6 +406,22 @@ Precise coordinates, location payloads, authorization headers, and invitation to
 ```
 
 `data` is a discriminated, versioned payload keyed by `type`; it contains no coordinates. Push delivery, retry, and live transport are outside this REST contract. The notification type registry and retention policy need team approval.
+
+**Implemented in SCRUM-24 (T-13), phase 1 of [notification-analysis.md](notification-analysis.md):**
+
+- Every accepted location upload is checked against the group's **enabled** zones (great-circle distance ≤ `radiusM` means inside). Points with `accuracyM` over 500 m are stored but ignored here.
+- An entry or exit is confirmed after **2 consecutive points** on the new side. A member going back and forth at the border produces nothing. The first confirmation for a member and zone only sets a baseline and notifies nobody, so creating or moving a zone never announces an "arrival". Changing a zone's center, radius or `enabled` flag starts that baseline again. Points not newer than the last one processed are ignored for zone state.
+- A confirmed change stores one notification for **every other member** of the group (not the member who moved), with `type` `ZONE_ENTRY` or `ZONE_EXIT` and `data` `{memberId, displayName, zoneId, zoneName, eventAt}`. `eventAt` is the `recordedAt` of the first point on the new side. A retried upload never stores a second copy.
+- `GET /notifications` lists only the caller's notifications, newest event first (see T-16 below), with `unreadOnly` (default `false`), `limit` and `cursor`. `readAt` is always present (`null` while unread).
+- `PATCH /notifications/{notificationId}` accepts exactly `{"read":true}` (anything else: `400 VALIDATION_ERROR`). Marking again keeps the first `readAt`. Someone else's or a missing notification: `404 NOTIFICATION_NOT_FOUND`.
+- Not yet: choosing which people and zones notify you (CF-21), push to a closed app (phase 2).
+
+**Implemented in SCRUM-25 (T-16), delayed notifications:**
+
+- `data.delayed` is `true` when the notification was created **more than 15 minutes** after `data.eventAt` (CF-24); exactly 15 minutes is on time. It is decided once, when the notification is stored. Clients show the real event time (`eventAt`) next to when it arrived (`createdAt`). Notifications stored before T-16 have no `delayed` field; clients apply the same rule to them.
+- `GET /notifications` is ordered by **when the event happened** (`eventAt`), newest first, not by `createdAt`: a late upload appears where it belongs, not on top. Events with the same time keep the order in which they were stored, and when one point leaves a zone and enters another, the exit is stored first. The cursor encodes this order; it is still opaque.
+- Late points cannot reorder a member's zone history: a point not newer than the last one processed for that member and zone does not change the zone state (see T-13 above).
+
 
 ### Simulator
 

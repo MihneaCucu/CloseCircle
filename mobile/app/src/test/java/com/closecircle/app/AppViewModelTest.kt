@@ -12,6 +12,13 @@ import com.closecircle.app.data.api.LatestLocationDto
 import com.closecircle.app.data.api.LocationDto
 import com.closecircle.app.data.api.ReceivedInvitationDto
 import com.closecircle.app.data.api.SharedGroupDto
+import com.closecircle.app.data.AlertItem
+import com.closecircle.app.data.AlertNotifier
+import com.closecircle.app.data.api.NotificationDataDto
+import com.closecircle.app.data.api.NotificationDto
+import com.closecircle.app.data.api.CenterDto
+import com.closecircle.app.data.api.ZoneDto
+import com.closecircle.app.domain.ZoneForm
 import com.closecircle.app.ui.Auth
 import com.closecircle.app.ui.AppViewModel
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +51,12 @@ class AppViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun vm() = AppViewModel(api, AppRepository(api), Session(store), UserPrefs(prefsStore), clock = { NOW }, pollMs = null)
+    private val shown = mutableListOf<List<AlertItem>>()
+
+    private fun vm() = AppViewModel(
+        api, AppRepository(api), Session(store), UserPrefs(prefsStore), clock = { NOW }, pollMs = null,
+        notifier = AlertNotifier { shown += it },
+    )
 
     private fun signedIn(): AppViewModel {
         store.token = "saved"
@@ -291,14 +303,184 @@ class AppViewModelTest {
     @Test
     fun zoneAlertChoicesToggle() {
         val v = signedIn()
-        val key = "acasa-ana-in"
+        val key = "z1-u2-in"
+        assertTrue(v.ui.value.zoneNotify.isEmpty()) // nothing is chosen for the user
+        v.toggleZoneNotify(key)
         assertTrue(key in v.ui.value.zoneNotify)
         v.toggleZoneNotify(key)
         assertFalse(key in v.ui.value.zoneNotify)
-        v.toggleZoneNotify(key)
-        assertTrue(key in v.ui.value.zoneNotify)
         v.showMessage("salut")
         assertEquals("salut", v.ui.value.toast)
+    }
+
+    private fun zone(id: String, name: String, enabled: Boolean = true) = ZoneDto(id, "g1", name, CenterDto(44.43, 26.1), 150, enabled)
+
+    @Test
+    fun zonesOfTheSelectedGroupComeFromTheServer() {
+        api.zones["g1"] = mutableListOf(zone("z1", "Acasă"))
+        api.zones["g2"] = mutableListOf(zone("z2", "Școala"), zone("z3", "Bunicii"))
+        val v = signedIn()
+        assertEquals(listOf("Acasă"), v.ui.value.zones.map { it.name })
+        assertEquals(150, v.ui.value.zones.single().radiusM)
+        v.selectGroup("g2")
+        assertEquals(listOf("Școala", "Bunicii"), v.ui.value.zones.map { it.name })
+        assertTrue("zones g2" in api.calls)
+    }
+
+    @Test
+    fun aServerWithoutZoneRoutesDoesNotBreakTheRest() {
+        api.failZones = ApiException(404, null)
+        val v = signedIn()
+        assertEquals(2, v.ui.value.groups.size)
+        assertTrue(v.ui.value.zones.isEmpty())
+        assertNull(v.ui.value.toast)
+        api.failZones = ApiException(401, null)
+        v.refresh()
+        assertTrue(v.ui.value.auth is Auth.SignedOut)
+    }
+
+    @Test
+    fun anOwnerCreatesAZoneWithNameCenterAndRadius() {
+        val v = signedIn()
+        val g = v.ui.value.group!!
+        assertTrue(g.canManageZones)
+        assertNull(v.createZone(g, ZoneForm(" Acasă ", 44.4268, 26.1025, 150)))
+        assertTrue("createZone g1 Acasă 44.4268,26.1025 150" in api.calls)
+        assertEquals(listOf("Acasă"), v.ui.value.zones.map { it.name })
+        assertEquals("Zonă creată: Acasă", v.ui.value.toast)
+    }
+
+    @Test
+    fun anInvalidZoneIsNotSent() {
+        val v = signedIn()
+        val g = v.ui.value.group!!
+        assertEquals("Scrie un nume pentru zonă.", v.createZone(g, ZoneForm("  ", 44.0, 26.0, 150)))
+        assertEquals(
+            "Alege centrul zonei: atinge harta sau trage punctul.",
+            v.updateZone(g, com.closecircle.app.data.Zone("z", "A", 0.0, 0.0, 100, true), ZoneForm("A", null, null, 150)),
+        )
+        assertTrue(api.calls.none { it.startsWith("createZone") || it.startsWith("updateZone") })
+    }
+
+    @Test
+    fun anOwnerEditsDisablesAndDeletesAZone() {
+        api.zones["g1"] = mutableListOf(zone("z1", "Acasă"))
+        val v = signedIn()
+        val g = v.ui.value.group!!
+        val z = v.ui.value.zones.single()
+
+        assertNull(v.updateZone(g, z, ZoneForm("Casa nouă", 45.0, 25.0, 300)))
+        val edited = v.ui.value.zones.single()
+        assertEquals("Casa nouă", edited.name)
+        assertEquals(45.0, edited.latitude, 0.0)
+        assertEquals(300, edited.radiusM)
+        assertEquals("Zonă actualizată: Casa nouă", v.ui.value.toast)
+
+        v.setZoneEnabled(g, edited, false)
+        assertFalse(v.ui.value.zones.single().enabled)
+        assertEquals("Zona Casa nouă este dezactivată", v.ui.value.toast)
+
+        v.toggleZoneNotify("z1-u2-in")
+        v.deleteZone(g, v.ui.value.zones.single())
+        assertTrue(v.ui.value.zones.isEmpty())
+        assertTrue(v.ui.value.zoneNotify.isEmpty()) // the choices for a deleted zone go with it
+        assertEquals("Zona Casa nouă a fost ștearsă", v.ui.value.toast)
+    }
+
+    @Test
+    fun aZoneDeletedMeanwhileGetsItsOwnMessage() {
+        val v = signedIn()
+        val g = v.ui.value.group!!
+        v.deleteZone(g, com.closecircle.app.data.Zone("gone", "Veche", 0.0, 0.0, 100, true))
+        assertEquals("Zona nu mai există.", v.ui.value.toast)
+    }
+
+    @Test
+    fun plainMembersCannotManageZones() {
+        val v = signedIn()
+        v.selectGroup("g2")
+        assertFalse(v.ui.value.group!!.canManageZones)
+    }
+
+    private fun entry(id: String, name: String = "Ana", read: Boolean = false) =
+        NotificationDto(id, "g1", "ZONE_ENTRY", "2026-12-09T08:00:00Z", if (read) "2026-12-09T08:05:00Z" else null,
+            NotificationDataDto("u2", name, "z1", "Acasă", "2026-12-09T07:59:00Z"))
+
+    @Test
+    fun alertsComeFromTheServerWithTheGroupName() {
+        api.notifications = mutableListOf(entry("n1"))
+        val v = signedIn()
+        val a = v.ui.value.alerts.single()
+        assertEquals("Ana a ajuns la Acasă", a.sentence)
+        assertTrue(a.meta.endsWith("Familia"))
+        assertTrue(v.ui.value.alertsBadge)
+    }
+
+    @Test
+    fun onlyAlertsThatArriveLaterBecomeSystemNotifications() {
+        api.notifications = mutableListOf(entry("old"))
+        val v = signedIn()
+        assertTrue(shown.isEmpty()) // what happened while the app was closed is only listed
+
+        api.notifications.add(0, entry("n2", "Mihai"))
+        api.notifications.add(0, entry("seen", read = true))
+        v.refresh()
+        assertEquals(listOf(listOf("Mihai a ajuns la Acasă")), shown.map { list -> list.map { it.sentence } })
+
+        v.refresh() // nothing new: nothing shown again
+        assertEquals(1, shown.size)
+    }
+
+    @Test
+    fun openingTheAlertsMarksThemRead() {
+        api.notifications = mutableListOf(entry("n1"), entry("n2", read = true))
+        val v = signedIn()
+        v.markAlertsRead()
+        assertTrue(v.ui.value.alerts.none { it.unread })
+        assertFalse(v.ui.value.alertsBadge)
+        assertEquals(listOf("read n1"), api.calls.filter { it.startsWith("read") }) // only the unread one
+        v.markAlertsRead()
+        assertEquals(1, api.calls.count { it.startsWith("read") }) // nothing left to send
+    }
+
+    @Test
+    fun aServerWithoutNotificationRoutesDoesNotBreakTheRest() {
+        api.failNotifications = ApiException(404, null)
+        val v = signedIn()
+        assertEquals(2, v.ui.value.groups.size)
+        assertTrue(v.ui.value.alerts.isEmpty())
+        assertNull(v.ui.value.toast)
+        api.failNotifications = ApiException(401, null)
+        v.refresh()
+        assertTrue(v.ui.value.auth is Auth.SignedOut)
+    }
+
+    @Test
+    fun anExpiredSessionWhileMarkingReadSignsOut() {
+        api.notifications = mutableListOf(entry("n1"))
+        val v = signedIn()
+        api.failNext = ApiException(401, null)
+        v.markAlertsRead()
+        assertTrue(v.ui.value.auth is Auth.SignedOut)
+    }
+
+    @Test
+    fun signingOutForgetsWhichAlertsWereSeen() {
+        api.notifications = mutableListOf(entry("n1"))
+        val v = signedIn()
+        v.signOut()
+        assertTrue(v.ui.value.alerts.isEmpty())
+        v.signIn("ana@b.ro", "parola")
+        assertTrue(shown.isEmpty()) // after signing in again, the first load is quiet again
+    }
+
+    @Test
+    fun aTappedNotificationOpensTheAlertsOnce() {
+        val v = signedIn()
+        v.openAlerts()
+        assertTrue(v.ui.value.openAlerts)
+        v.alertsOpened()
+        assertFalse(v.ui.value.openAlerts)
     }
 
     @Test

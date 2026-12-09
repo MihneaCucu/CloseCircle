@@ -27,6 +27,23 @@ interface CloseCircleApi {
 
     /** Pending invitations sent to the caller's account email. */
     suspend fun receivedInvitations(): List<ReceivedInvitationDto>
+
+    /** The group's zones, newest first. Any member may read them. */
+    suspend fun zones(groupId: String): List<ZoneDto>
+
+    /** Owner or admin only. */
+    suspend fun createZone(groupId: String, request: CreateZoneRequest): ZoneDto
+
+    /** Owner or admin only; changes only the fields of [change] that are not null. */
+    suspend fun updateZone(groupId: String, zoneId: String, change: UpdateZoneRequest): ZoneDto
+
+    /** Owner or admin only. */
+    suspend fun deleteZone(groupId: String, zoneId: String)
+
+    /** The caller's notifications, newest first. */
+    suspend fun notifications(): List<NotificationDto>
+
+    suspend fun markNotificationRead(notificationId: String): NotificationDto
 }
 
 class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
@@ -71,4 +88,26 @@ class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
 
     override suspend fun receivedInvitations(): List<ReceivedInvitationDto> =
         client.send("GET", "/api/v1/invitations?limit=100") { json.decodeFromString<Page<ReceivedInvitationDto>>(it).items }
+
+    // shortcut: first page only (up to 100 zones per group); follow nextCursor if a group ever needs more
+    override suspend fun zones(groupId: String): List<ZoneDto> =
+        client.send("GET", "/api/v1/groups/$groupId/zones?limit=100") { json.decodeFromString<Page<ZoneDto>>(it).items }
+
+    override suspend fun createZone(groupId: String, request: CreateZoneRequest): ZoneDto =
+        client.send("POST", "/api/v1/groups/$groupId/zones", json.encodeToString(request)) { json.decodeFromString<ZoneDto>(it) }
+
+    override suspend fun updateZone(groupId: String, zoneId: String, change: UpdateZoneRequest): ZoneDto =
+        client.send("PATCH", "/api/v1/groups/$groupId/zones/$zoneId", json.encodeToString(change)) { json.decodeFromString<ZoneDto>(it) }
+
+    override suspend fun deleteZone(groupId: String, zoneId: String) =
+        client.send("DELETE", "/api/v1/groups/$groupId/zones/$zoneId") { }
+
+    // shortcut: the newest 100 only; follow nextCursor when an older history is needed on the phone
+    override suspend fun notifications(): List<NotificationDto> =
+        client.send("GET", "/api/v1/notifications?limit=100") { json.decodeFromString<Page<NotificationDto>>(it).items }
+
+    override suspend fun markNotificationRead(notificationId: String): NotificationDto =
+        client.send("PATCH", "/api/v1/notifications/$notificationId", json.encodeToString(MarkReadRequest(read = true))) {
+            json.decodeFromString<NotificationDto>(it)
+        }
 }

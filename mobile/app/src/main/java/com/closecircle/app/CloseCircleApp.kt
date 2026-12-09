@@ -26,6 +26,8 @@ class CloseCircleApp : Application() {
         private set
     lateinit var prefs: UserPrefs
         private set
+    lateinit var notifier: SystemAlertNotifier
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -40,5 +42,6 @@ class CloseCircleApp : Application() {
         api = HttpCloseCircleApi(ApiClient(BuildConfig.API_BASE_URL, token = { session.token }))
         repository = AppRepository(api)
         prefs = UserPrefs(dataStore)
+        notifier = SystemAlertNotifier(this)
     }
 }

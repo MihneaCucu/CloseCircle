@@ -1,5 +1,6 @@
 package com.closecircle.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,9 +18,23 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        openAlertsIfAsked(intent)
         setContent {
             val ui by vm.ui.collectAsStateWithLifecycle()
             CloseCircleTheme(elder = ui.elder) { AppRoot(vm) }
+        }
+    }
+
+    /** The app was already open when a notification was tapped. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openAlertsIfAsked(intent)
+    }
+
+    private fun openAlertsIfAsked(intent: Intent?) {
+        if (intent?.getBooleanExtra(SystemAlertNotifier.EXTRA_OPEN_ALERTS, false) == true) {
+            intent.removeExtra(SystemAlertNotifier.EXTRA_OPEN_ALERTS)
+            vm.openAlerts()
         }
     }
 }

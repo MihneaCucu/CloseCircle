@@ -7,18 +7,19 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.closecircle.app.CloseCircleApp
 import com.closecircle.app.data.AlertItem
+import com.closecircle.app.data.AlertNotifier
 import com.closecircle.app.data.AppRepository
 import com.closecircle.app.data.DurId
 import com.closecircle.app.data.Group
 import com.closecircle.app.data.Invite
 import com.closecircle.app.data.Member
-import com.closecircle.app.data.PendingBackendData
 import com.closecircle.app.data.SentInvite
 import com.closecircle.app.data.Session
 import com.closecircle.app.data.UserPrefs
 import com.closecircle.app.data.Zone
 import com.closecircle.app.data.api.ApiException
 import com.closecircle.app.data.api.CloseCircleApi
+import com.closecircle.app.domain.ZoneForm
 import com.closecircle.app.domain.lengthText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,11 +54,19 @@ data class UiState(
     val invites: List<Invite> = emptyList(),
     /** Invitations sent from the selected group; only loaded for its owner or admins. */
     val sent: List<SentInvite> = emptyList(),
+    /** Zone arrivals and departures for the signed-in user, newest first, from the backend. */
     val alerts: List<AlertItem> = emptyList(),
+    /** Set when the user tapped a system notification: the app should open the Alerte tab. */
+    val openAlerts: Boolean = false,
+    /** Zones of the selected group, from the backend. */
     val zones: List<Zone> = emptyList(),
-    val zoneNotify: Set<String> = setOf("acasa-ana-in", "acasa-ana-out", "acasa-mihai-in", "scoala-ana-in", "scoala-ana-out"),
+    /** Which arrivals/departures the user wants to hear about ("zoneId-memberId-in|out"). Kept on the phone for now. */
+    val zoneNotify: Set<String> = emptySet(),
 ) {
     val group: Group? get() = groups.firstOrNull { it.id == groupId }
+
+    /** Something on the Alerte tab needs attention: an invitation or an alert not seen yet. */
+    val alertsBadge: Boolean get() = invites.isNotEmpty() || alerts.any { it.unread }
 }
 
 class AppViewModel(
@@ -67,10 +76,13 @@ class AppViewModel(
     private val prefs: UserPrefs,
     private val clock: () -> Long = System::currentTimeMillis,
     pollMs: Long? = POLL_MS,
+    private val notifier: AlertNotifier = AlertNotifier { },
 ) : ViewModel() {
-    private val _ui = MutableStateFlow(
-        UiState(now = clock(), alerts = PendingBackendData.alerts(), zones = PendingBackendData.zones()),
-    )
+    private val _ui = MutableStateFlow(UiState(now = clock()))
+
+    /** Alerts already known to this session; only the ones that appear later become system notifications. */
+    private val seenAlerts = mutableSetOf<String>()
+    private var alertsLoaded = false
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
     init {
@@ -125,7 +137,9 @@ class AppViewModel(
     fun signOut(message: String? = null) {
         viewModelScope.launch {
             session.signOut()
-            _ui.update { UiState(auth = Auth.SignedOut(error = message), elder = it.elder, now = clock(), alerts = PendingBackendData.alerts(), zones = PendingBackendData.zones()) }
+            _ui.update { UiState(auth = Auth.SignedOut(error = message), elder = it.elder, now = clock()) }
+            seenAlerts.clear()
+            alertsLoaded = false
         }
     }
 
@@ -147,6 +161,58 @@ class AppViewModel(
             return
         }
         refreshInvites()
+        refreshZones()
+        refreshAlerts()
+    }
+
+    /**
+     * Separate too, so a server without notification routes still shows everything else.
+     * The first answer after sign-in only fills the list: what happened while the app was closed is shown there,
+     * not as a burst of system notifications. Later answers announce each new unread alert once.
+     */
+    private suspend fun refreshAlerts() {
+        try {
+            val alerts = repo.alerts(_ui.value.groups.associate { it.id to it.name })
+            val fresh = alerts.filter { it.unread && it.id !in seenAlerts }
+            if (alertsLoaded && fresh.isNotEmpty()) notifier.show(fresh)
+            seenAlerts += alerts.map { it.id }
+            alertsLoaded = true
+            _ui.update { it.copy(alerts = alerts) }
+        } catch (e: ApiException) {
+            if (e.unauthorized) handle(e)
+        }
+    }
+
+    /** Called while the Alerte screen is shown: everything listed there now counts as seen. */
+    fun markAlertsRead() {
+        val unread = _ui.value.alerts.filter { it.unread }.map { it.id }
+        if (unread.isEmpty()) return
+        // Shown as read at once; if a request fails, the next refresh brings the true state back.
+        _ui.update { s -> s.copy(alerts = s.alerts.map { if (it.id in unread) it.copy(unread = false) else it }) }
+        viewModelScope.launch {
+            try {
+                unread.forEach { repo.markAlertRead(it) }
+            } catch (e: ApiException) {
+                if (e.unauthorized) handle(e)
+            }
+        }
+    }
+
+    /** A system notification was tapped. */
+    fun openAlerts() = _ui.update { it.copy(openAlerts = true) }
+
+    fun alertsOpened() = _ui.update { it.copy(openAlerts = false) }
+
+    /** Separate as well, so a server without zone routes still shows groups, members and invitations. */
+    private suspend fun refreshZones() {
+        val id = _ui.value.groupId
+        try {
+            val zones = if (id != null) repo.zones(id) else emptyList()
+            // The group may have changed while the request was running; keep only an answer for the current one.
+            _ui.update { if (it.groupId == id) it.copy(zones = zones) else it }
+        } catch (e: ApiException) {
+            if (e.unauthorized) handle(e)
+        }
     }
 
     /** Separate from the main refresh: a server that has no invitation routes yet must not break groups and members. */
@@ -162,7 +228,7 @@ class AppViewModel(
     }
 
     fun selectGroup(id: String) {
-        _ui.update { it.copy(groupId = id, members = emptyList(), sent = emptyList()) }
+        _ui.update { it.copy(groupId = id, members = emptyList(), sent = emptyList(), zones = emptyList()) }
         refresh()
     }
 
@@ -218,6 +284,30 @@ class AppViewModel(
         return null
     }
 
+    // zones (owner or admin; the backend enforces it)
+
+    /** Returns an error message, or null when the zone was sent. */
+    fun createZone(g: Group, form: ZoneForm): String? {
+        val z = form.parse() ?: return form.error()
+        act("Zonă creată: ${z.name}") { repo.createZone(g.id, z.name, z.latitude, z.longitude, z.radiusM) }
+        return null
+    }
+
+    /** Returns an error message, or null when the change was sent. */
+    fun updateZone(g: Group, zone: Zone, form: ZoneForm): String? {
+        val z = form.parse() ?: return form.error()
+        act("Zonă actualizată: ${z.name}") { repo.updateZone(g.id, zone.copy(name = z.name, latitude = z.latitude, longitude = z.longitude, radiusM = z.radiusM)) }
+        return null
+    }
+
+    fun setZoneEnabled(g: Group, zone: Zone, enabled: Boolean) =
+        act(if (enabled) "Zona ${zone.name} este activă" else "Zona ${zone.name} este dezactivată") { repo.setZoneEnabled(g.id, zone.id, enabled) }
+
+    fun deleteZone(g: Group, zone: Zone) {
+        _ui.update { s -> s.copy(zoneNotify = s.zoneNotify.filterNot { it.startsWith("${zone.id}-") }.toSet()) }
+        act("Zona ${zone.name} a fost ștearsă") { repo.deleteZone(g.id, zone.id) }
+    }
+
     // not backed by the server yet
 
     // shortcut: accepting or declining has no endpoint on dev yet (SCRUM-13); call it here once it lands.
@@ -248,6 +338,7 @@ class AppViewModel(
             e.unreachable -> "Nu mă pot conecta la server."
             e.code == "ALREADY_MEMBER" -> "Persoana e deja membră a grupului."
             e.code == "INVITATION_ALREADY_PENDING" -> "Are deja o invitație în așteptare."
+            e.code == "ZONE_NOT_FOUND" -> "Zona nu mai există."
             e.status == 400 -> "Datele trimise nu sunt valide."
             e.status == 403 -> "Nu ai voie să faci asta."
             e.status == 404 -> "Grupul nu mai există sau nu mai ești membru."
@@ -266,7 +357,7 @@ class AppViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as CloseCircleApp
-                AppViewModel(app.api, app.repository, app.session, app.prefs)
+                AppViewModel(app.api, app.repository, app.session, app.prefs, notifier = app.notifier)
             }
         }
     }
