@@ -35,3 +35,6 @@ node_modules/
 
 # Local contract validation environment
 .venv-contract/
+
+# Local state of infra/test-zone-notifications.ps1
+infra/.test-zone-notifications.json

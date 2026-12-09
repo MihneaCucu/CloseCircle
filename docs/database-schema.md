@@ -208,6 +208,8 @@ A partial index supports listing a recipient's unread notifications by newest fi
 
 `V5__zone_events.sql` (SCRUM-24) adds `dedupe_key VARCHAR(200)` with a unique constraint on `(recipient_user_id, dedupe_key)`, so one zone event is stored at most once per recipient, and an index on `(recipient_user_id, created_at DESC, notification_id DESC)` for paging. Zone events use the key `{type}:{zoneId}:{memberId}:{version}`.
 
+`V6__notification_event_order.sql` (SCRUM-25) adds `event_at TIMESTAMPTZ NOT NULL DEFAULT now()` (when the event happened; filled from `payload.eventAt` for existing rows) and `seq BIGINT` (identity, unique: insertion order). Notifications are listed by `(event_at DESC, seq DESC)`, with an index on `(recipient_user_id, event_at DESC, seq DESC)` that replaces V5's `created_at` index.
+
 ### `zone_presence`
 
 Added by `V5__zone_events.sql` (SCRUM-24). One row per member and zone: where the member is relative to the zone, as confirmed by the anti-oscillation rule (2 consecutive points on the new side).

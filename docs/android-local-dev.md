@@ -31,6 +31,7 @@ Debug builds allow plain HTTP only to `10.0.2.2` and `localhost` (`app/src/debug
 | Invitations: Acceptă / Refuză | the buttons only show a message: there is no accept or decline endpoint yet (SCRUM-13) |
 | Zones: list, create (name, center, radius), edit, turn on/off, delete | `GET` / `POST /groups/{id}/zones`, `PATCH` / `DELETE /groups/{id}/zones/{zoneId}`; only the owner and admins see the edit controls |
 | Alerte: zone arrivals and departures | `GET /notifications`, refreshed with everything else (every 30 s while the app runs); opening the tab marks them read with `PATCH /notifications/{id}` |
+| Late alerts: "ÎNTÂRZIAT 30 MIN", "Primită 08:10 · eveniment real 07:40" | `data.delayed` and `data.eventAt` from the server; the list is ordered by when events happened |
 | Android notification for a new arrival/departure | Shown while the app process is running; tapping it opens Alerte. Asks for the notification permission on Android 13+. A closed app gets nothing until push (FCM) is added |
 | The "Mă anunță când" choices on a zone | kept on the phone only; every other member of the group is notified for now |
 
@@ -69,6 +70,15 @@ Send-Point 44.4268 26.1025; Send-Point 44.4268 26.1025  # inside the zone: "a aj
 ```
 
 Within 30 seconds the other member's phone shows the Android notification and the row in Alerte.
+
+To see a **late** alert, give the points a `recordedAt` from more than 15 minutes ago, as if the phone had been offline. A point may not be older than the moment sharing was last turned on, so turn sharing on first and wait, or (local database only) move that moment back:
+
+```sh
+docker exec infra-postgres-1 psql -U closecircle -d closecircle -c \
+  "update shares set updated_at = now() - interval '2 hours' where user_id = '<moving member id>'"
+```
+
+Then use `(Get-Date).ToUniversalTime().AddMinutes(-40).ToString("o")`, `-39`, `-38`, `-37` as the four `recordedAt` values. The alert shows "ÎNTÂRZIAT" with the real time, and it is listed below newer events.
 
 ## Tests and the coverage gate
 

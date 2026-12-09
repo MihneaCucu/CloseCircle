@@ -5,6 +5,8 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -49,17 +51,27 @@ public class ZoneEventService {
                 SELECT zone_id, name, latitude, longitude, radius_m FROM zones WHERE group_id = ? AND enabled
                 """, (rs, n) -> new ActiveZone(rs.getObject("zone_id", UUID.class), rs.getString("name"),
                 rs.getDouble("latitude"), rs.getDouble("longitude"), rs.getInt("radius_m")), groupId);
+        var confirmed = new ArrayList<ConfirmedEvent>();
         for (ActiveZone zone : zones) {
             Side side = distanceM(latitude, longitude, zone.latitude(), zone.longitude()) <= zone.radiusM()
                     ? Side.INSIDE : Side.OUTSIDE;
             ZonePresence.Event event = advance(zone.id(), groupId, userId, side, recordedAt);
             if (event != null) {
-                notifications.zoneEvent(groupId, userId, zone.id(), zone.name(),
-                        event.side() == Side.INSIDE ? NotificationType.ZONE_ENTRY : NotificationType.ZONE_EXIT,
-                        event.at(), event.version());
+                confirmed.add(new ConfirmedEvent(zone, event));
             }
         }
+        // One point can leave one zone and enter another (adjacent zones); both events then have the same time.
+        // Storing exits first keeps "left school, then arrived home" in that order in every list (T-16).
+        confirmed.sort(Comparator.comparing((ConfirmedEvent e) -> e.event().at())
+                .thenComparing(e -> e.event().side() == Side.INSIDE));
+        for (ConfirmedEvent e : confirmed) {
+            notifications.zoneEvent(groupId, userId, e.zone().id(), e.zone().name(),
+                    e.event().side() == Side.INSIDE ? NotificationType.ZONE_ENTRY : NotificationType.ZONE_EXIT,
+                    e.event().at(), e.event().version());
+        }
     }
+
+    private record ConfirmedEvent(ActiveZone zone, ZonePresence.Event event) { }
 
     /** Applies the point to the stored state for this member and zone and saves the result. */
     private ZonePresence.Event advance(UUID zoneId, UUID groupId, UUID userId, Side side, Instant recordedAt) {

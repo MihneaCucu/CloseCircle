@@ -8,6 +8,7 @@ import com.closecircle.app.data.api.NotificationDto
 import com.closecircle.app.data.api.UpdateZoneRequest
 import com.closecircle.app.domain.clockText
 import com.closecircle.app.domain.durationOf
+import com.closecircle.app.domain.isDelayed
 import com.closecircle.app.domain.initialsOf
 import java.time.Instant
 
@@ -85,10 +86,12 @@ class AppRepository(private val api: CloseCircleApi) {
     }
 
     /**
-     * Zone notifications as rows of the Alerte screen, newest first. [groupNames] turns the group ID into a name;
-     * types the app does not know yet are left out rather than shown wrong.
+     * Zone notifications as rows of the Alerte screen, newest event first: a late upload sits where it happened,
+     * not on top. The server already orders them so; the stable sort keeps its order for events with the same time.
+     * [groupNames] turns the group ID into a name; types the app does not know yet are left out rather than shown wrong.
      */
-    suspend fun alerts(groupNames: Map<String, String>): List<AlertItem> = api.notifications().mapNotNull { it.toAlert(groupNames) }
+    suspend fun alerts(groupNames: Map<String, String>): List<AlertItem> =
+        api.notifications().mapNotNull { it.toAlert(groupNames) }.sortedByDescending { it.at }
 
     suspend fun markAlertRead(id: String) {
         api.markNotificationRead(id)
@@ -100,8 +103,13 @@ class AppRepository(private val api: CloseCircleApi) {
             "ZONE_EXIT" -> AlertKind.LEAVE
             else -> return null
         }
-        val at = Instant.parse(data.eventAt ?: createdAt).toEpochMilli()
+        val received = Instant.parse(createdAt).toEpochMilli()
+        val at = data.eventAt?.let { Instant.parse(it).toEpochMilli() } ?: received
+        val gapMs = maxOf(0L, received - at)
+        // The server decides; a notification stored before T-16 has no flag, so the same 15-minute rule is applied here.
+        val delayed = data.delayed ?: isDelayed(((gapMs + MIN_MS - 1) / MIN_MS).toInt())
         val group = groupId?.let { groupNames[it] }
+        val time = if (delayed) "Primită ${clockText(received)} · eveniment real ${clockText(at)}" else clockText(at)
         return AlertItem(
             id = notificationId,
             kind = kind,
@@ -109,10 +117,11 @@ class AppRepository(private val api: CloseCircleApi) {
             verb = if (kind == AlertKind.ARRIVE) " a ajuns la " else " a plecat de la ",
             what = data.zoneName ?: "o zonă",
             tail = "",
-            meta = listOfNotNull(clockText(at), group).joinToString(" · "),
-            delayMin = 0, // shortcut: the "delayed" mark is T-16; until then every event shows as on time
+            meta = listOfNotNull(time, group).joinToString(" · "),
+            delayMin = if (delayed) (gapMs / MIN_MS).toInt() else 0,
             at = at,
             unread = readAt == null,
+            delayed = delayed,
         )
     }
 

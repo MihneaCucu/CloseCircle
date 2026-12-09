@@ -218,6 +218,7 @@ class ApiTest {
         val item = api.notifications().single()
         assertEquals("Ana", item.data.displayName)
         assertEquals("2026-12-09T07:59:00Z", item.data.eventAt)
+        assertNull(item.data.delayed) // notifications stored before T-16 have no flag
         assertNull(item.readAt)
         assertEquals("/api/v1/notifications?limit=100", server.takeRequest().path)
 

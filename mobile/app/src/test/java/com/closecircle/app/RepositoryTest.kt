@@ -205,6 +205,55 @@ class RepositoryTest {
     }
 
     @Test
+    fun aLateNotificationIsMarkedAndShowsBothTimes() = runBlocking {
+        val zone = java.time.ZoneId.systemDefault()
+        fun clock(iso: String) = java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(Instant.parse(iso).atZone(zone))
+        api.notifications = mutableListOf(
+            NotificationDto("late", "g1", "ZONE_ENTRY", "2026-12-09T08:10:00Z", null,
+                NotificationDataDto("u2", "Ana", "z1", "Acasă", "2026-12-09T07:40:00Z", delayed = true)),
+        )
+        val a = repo.alerts(mapOf("g1" to "Familia")).single()
+        assertTrue(a.delayed)
+        assertEquals(30, a.delayMin)
+        assertEquals(Instant.parse("2026-12-09T07:40:00Z").toEpochMilli(), a.at)
+        assertEquals("Primită ${clock("2026-12-09T08:10:00Z")} · eveniment real ${clock("2026-12-09T07:40:00Z")} · Familia", a.meta)
+    }
+
+    @Test
+    fun theServerFlagDecidesAndOldNotificationsUseTheSameRule() = runBlocking {
+        fun n(id: String, created: String, event: String, delayed: Boolean?) =
+            NotificationDto(id, "g1", "ZONE_EXIT", created, null, NotificationDataDto("u2", "Ana", "z1", "Acasă", event, delayed))
+        api.notifications = mutableListOf(
+            n("flagged", "2026-12-09T09:00:00Z", "2026-12-09T08:59:00Z", true),       // the server's word wins
+            n("old-15", "2026-12-09T08:15:00Z", "2026-12-09T08:00:00Z", null),       // exactly 15 min: on time
+            n("old-15s", "2026-12-09T07:15:30Z", "2026-12-09T07:00:00Z", null),      // 15.5 min: delayed
+            n("not", "2026-12-09T06:40:00Z", "2026-12-09T06:00:00Z", false),
+        )
+        val byId = repo.alerts(emptyMap()).associateBy { it.id }
+        assertTrue(byId.getValue("flagged").delayed)
+        assertFalse(byId.getValue("old-15").delayed)
+        assertEquals(0, byId.getValue("old-15").delayMin)
+        assertTrue(byId.getValue("old-15s").delayed)
+        assertEquals(15, byId.getValue("old-15s").delayMin)
+        assertFalse(byId.getValue("not").delayed)
+        assertFalse(byId.getValue("not").meta.contains("Primită"))
+    }
+
+    @Test
+    fun alertsAreOrderedByWhenTheyHappened() = runBlocking {
+        fun n(id: String, created: String, event: String) =
+            NotificationDto(id, "g1", "ZONE_ENTRY", created, null, NotificationDataDto("u2", "Ana", "z1", "Acasă", event))
+        // An older server listed them by creation time: the late one first.
+        api.notifications = mutableListOf(
+            n("late", "2026-12-09T08:10:00Z", "2026-12-09T07:40:00Z"),
+            n("exit", "2026-12-09T08:00:00Z", "2026-12-09T07:59:00Z"),
+            n("entry", "2026-12-09T08:00:00Z", "2026-12-09T07:59:00Z"),
+        )
+        // Newest event first; the two with the same time keep the server's order.
+        assertEquals(listOf("exit", "entry", "late"), repo.alerts(emptyMap()).map { it.id })
+    }
+
+    @Test
     fun zonesAreMappedAndChangedThroughTheApi() = runBlocking {
         api.zones["g1"] = mutableListOf(ZoneDto("z1", "g1", "Acasă", CenterDto(44.4268, 26.1025), 150, true))
         val z = repo.zones("g1").single()
