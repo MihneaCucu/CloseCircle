@@ -29,7 +29,8 @@ Debug builds allow plain HTTP only to `10.0.2.2` and `localhost` (`app/src/debug
 | "Oprește partajarea în toate grupurile" | one `DELETE` per group that is on (there is no bulk endpoint) |
 | Invite by email (owner and admin only), invitations you sent, invitations waiting for you | `POST` / `GET /groups/{id}/invitations`, `GET /invitations` |
 | Invitations: Acceptă / Refuză | the buttons only show a message: there is no accept or decline endpoint yet (SCRUM-13) |
-| Zones, zone alerts | **local sample data** (`PendingBackendData`): `dev` has no endpoint for them yet |
+| Zones: list, create (name, center, radius), edit, turn on/off, delete | `GET` / `POST /groups/{id}/zones`, `PATCH` / `DELETE /groups/{id}/zones/{zoneId}`; only the owner and admins see the edit controls |
+| Zone alerts, and the "Mă anunță când" choices | **local sample data** (`PendingBackendData`) and choices kept on the phone: there is no notification endpoint yet |
 
 The map style and tiles come from OpenFreeMap's public server (free, no key). That suits development; before real traffic, self-host the tiles or pick a paid provider (see the `shortcut:` note in `LiveMap.kt`). The app sends a `User-Agent` of its own and shows the "© OpenFreeMap · © OpenStreetMap" credit. The emulator needs internet access to load the map.
 

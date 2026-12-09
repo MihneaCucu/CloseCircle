@@ -19,6 +19,7 @@ import com.closecircle.app.data.UserPrefs
 import com.closecircle.app.data.Zone
 import com.closecircle.app.data.api.ApiException
 import com.closecircle.app.data.api.CloseCircleApi
+import com.closecircle.app.domain.ZoneForm
 import com.closecircle.app.domain.lengthText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,8 +55,10 @@ data class UiState(
     /** Invitations sent from the selected group; only loaded for its owner or admins. */
     val sent: List<SentInvite> = emptyList(),
     val alerts: List<AlertItem> = emptyList(),
+    /** Zones of the selected group, from the backend. */
     val zones: List<Zone> = emptyList(),
-    val zoneNotify: Set<String> = setOf("acasa-ana-in", "acasa-ana-out", "acasa-mihai-in", "scoala-ana-in", "scoala-ana-out"),
+    /** Which arrivals/departures the user wants to hear about ("zoneId-memberId-in|out"). Kept on the phone for now. */
+    val zoneNotify: Set<String> = emptySet(),
 ) {
     val group: Group? get() = groups.firstOrNull { it.id == groupId }
 }
@@ -69,7 +72,7 @@ class AppViewModel(
     pollMs: Long? = POLL_MS,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(
-        UiState(now = clock(), alerts = PendingBackendData.alerts(), zones = PendingBackendData.zones()),
+        UiState(now = clock(), alerts = PendingBackendData.alerts()),
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
@@ -125,7 +128,7 @@ class AppViewModel(
     fun signOut(message: String? = null) {
         viewModelScope.launch {
             session.signOut()
-            _ui.update { UiState(auth = Auth.SignedOut(error = message), elder = it.elder, now = clock(), alerts = PendingBackendData.alerts(), zones = PendingBackendData.zones()) }
+            _ui.update { UiState(auth = Auth.SignedOut(error = message), elder = it.elder, now = clock(), alerts = PendingBackendData.alerts()) }
         }
     }
 
@@ -147,6 +150,19 @@ class AppViewModel(
             return
         }
         refreshInvites()
+        refreshZones()
+    }
+
+    /** Separate as well, so a server without zone routes still shows groups, members and invitations. */
+    private suspend fun refreshZones() {
+        val id = _ui.value.groupId
+        try {
+            val zones = if (id != null) repo.zones(id) else emptyList()
+            // The group may have changed while the request was running; keep only an answer for the current one.
+            _ui.update { if (it.groupId == id) it.copy(zones = zones) else it }
+        } catch (e: ApiException) {
+            if (e.unauthorized) handle(e)
+        }
     }
 
     /** Separate from the main refresh: a server that has no invitation routes yet must not break groups and members. */
@@ -162,7 +178,7 @@ class AppViewModel(
     }
 
     fun selectGroup(id: String) {
-        _ui.update { it.copy(groupId = id, members = emptyList(), sent = emptyList()) }
+        _ui.update { it.copy(groupId = id, members = emptyList(), sent = emptyList(), zones = emptyList()) }
         refresh()
     }
 
@@ -218,6 +234,30 @@ class AppViewModel(
         return null
     }
 
+    // zones (owner or admin; the backend enforces it)
+
+    /** Returns an error message, or null when the zone was sent. */
+    fun createZone(g: Group, form: ZoneForm): String? {
+        val z = form.parse() ?: return form.error()
+        act("Zonă creată: ${z.name}") { repo.createZone(g.id, z.name, z.latitude, z.longitude, z.radiusM) }
+        return null
+    }
+
+    /** Returns an error message, or null when the change was sent. */
+    fun updateZone(g: Group, zone: Zone, form: ZoneForm): String? {
+        val z = form.parse() ?: return form.error()
+        act("Zonă actualizată: ${z.name}") { repo.updateZone(g.id, zone.copy(name = z.name, latitude = z.latitude, longitude = z.longitude, radiusM = z.radiusM)) }
+        return null
+    }
+
+    fun setZoneEnabled(g: Group, zone: Zone, enabled: Boolean) =
+        act(if (enabled) "Zona ${zone.name} este activă" else "Zona ${zone.name} este dezactivată") { repo.setZoneEnabled(g.id, zone.id, enabled) }
+
+    fun deleteZone(g: Group, zone: Zone) {
+        _ui.update { s -> s.copy(zoneNotify = s.zoneNotify.filterNot { it.startsWith("${zone.id}-") }.toSet()) }
+        act("Zona ${zone.name} a fost ștearsă") { repo.deleteZone(g.id, zone.id) }
+    }
+
     // not backed by the server yet
 
     // shortcut: accepting or declining has no endpoint on dev yet (SCRUM-13); call it here once it lands.
@@ -248,6 +288,7 @@ class AppViewModel(
             e.unreachable -> "Nu mă pot conecta la server."
             e.code == "ALREADY_MEMBER" -> "Persoana e deja membră a grupului."
             e.code == "INVITATION_ALREADY_PENDING" -> "Are deja o invitație în așteptare."
+            e.code == "ZONE_NOT_FOUND" -> "Zona nu mai există."
             e.status == 400 -> "Datele trimise nu sunt valide."
             e.status == 403 -> "Nu ai voie să faci asta."
             e.status == 404 -> "Grupul nu mai există sau nu mai ești membru."

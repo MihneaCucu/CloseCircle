@@ -93,3 +93,31 @@ data class ReceivedInvitationDto(
     val createdAt: String,
     val expiresAt: String,
 )
+
+@Serializable
+data class CenterDto(val latitude: Double, val longitude: Double)
+
+@Serializable
+data class ZoneDto(
+    val zoneId: String,
+    val groupId: String,
+    val name: String,
+    val center: CenterDto,
+    val radiusM: Int,
+    val enabled: Boolean,
+    val createdBy: String? = null,
+    val createdAt: String? = null,
+)
+
+/** `enabled` is left out unless the zone should start disabled; the backend makes new zones active. */
+@Serializable
+data class CreateZoneRequest(val name: String, val center: CenterDto, val radiusM: Int, val enabled: Boolean? = null)
+
+/** PATCH body: only the fields that are not null are sent (the client's Json drops nulls), so the rest stay as they are. */
+@Serializable
+data class UpdateZoneRequest(
+    val name: String? = null,
+    val center: CenterDto? = null,
+    val radiusM: Int? = null,
+    val enabled: Boolean? = null,
+)

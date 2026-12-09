@@ -10,7 +10,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,15 +20,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.closecircle.app.data.Member
 import com.closecircle.app.domain.Freshness
 import com.closecircle.app.domain.GeoPoint
@@ -37,20 +32,10 @@ import com.closecircle.app.domain.MapFrame
 import com.closecircle.app.domain.freshnessOf
 import com.closecircle.app.domain.frameOf
 import com.closecircle.app.ui.theme.Cc
-import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.maps.Style
-
-// shortcut: OpenFreeMap's hosted "positron" style (light, few labels, OpenStreetMap data, no key) is a development
-// choice; self-host or pick a paid provider before real traffic. The visible credit is drawn by MapScreen.
-private const val MAP_STYLE = "https://tiles.openfreemap.org/styles/positron"
-
-// Romania, shown until someone has a position.
-private val DEFAULT_CAMERA = CameraPosition.Builder().target(LatLng(45.9, 25.0)).zoom(5.0).build()
 
 private const val PAD_SIDE_DP = 60
 private const val PAD_TOP_DP = 215 // under the group pill and the sharing banner
@@ -59,10 +44,8 @@ private const val PAD_BOTTOM_DP = 130 // above the members sheet
 /** A real map (MapLibre) with a member avatar at each member's last position. */
 @Composable
 fun LiveMap(members: List<Member>, key: String, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val density = LocalDensity.current
-    val mapView = remember { MapView(context) }
+    val mapView = rememberMapView()
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var screen by remember { mutableStateOf<Map<String, Offset>>(emptyMap()) }
     val placed = members.filter { it.latitude != null && it.longitude != null }
@@ -71,31 +54,6 @@ fun LiveMap(members: List<Member>, key: String, modifier: Modifier = Modifier) {
     fun project() {
         val m = map ?: return
         screen = latest.associate { it.id to m.projection.toScreenLocation(LatLng(it.latitude!!, it.longitude!!)).let { p -> Offset(p.x, p.y) } }
-    }
-
-    DisposableEffect(lifecycle, mapView) {
-        var destroyed = false
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_CREATE -> mapView.onCreate(null)
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> if (!destroyed) { destroyed = true; mapView.onDestroy() }
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            if (!destroyed) {
-                destroyed = true
-                mapView.onPause()
-                mapView.onStop()
-                mapView.onDestroy()
-            }
-        }
     }
 
     // Fit the camera when the set of members with a position changes (first load, another group), not on every refresh,
@@ -124,14 +82,10 @@ fun LiveMap(members: List<Member>, key: String, modifier: Modifier = Modifier) {
         AndroidView(
             factory = {
                 mapView.also { view ->
-                    view.getMapAsync { m ->
-                        m.uiSettings.isAttributionEnabled = false
-                        m.uiSettings.isLogoEnabled = false
-                        m.uiSettings.isCompassEnabled = false
-                        m.cameraPosition = DEFAULT_CAMERA
+                    view.load { m ->
                         m.addOnCameraMoveListener { project() }
                         m.addOnCameraIdleListener { project() }
-                        m.setStyle(Style.Builder().fromUri(MAP_STYLE)) { map = m }
+                        map = m
                     }
                 }
             },

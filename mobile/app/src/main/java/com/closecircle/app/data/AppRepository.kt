@@ -1,7 +1,10 @@
 package com.closecircle.app.data
 
+import com.closecircle.app.data.api.CenterDto
 import com.closecircle.app.data.api.CloseCircleApi
+import com.closecircle.app.data.api.CreateZoneRequest
 import com.closecircle.app.data.api.LatestLocationDto
+import com.closecircle.app.data.api.UpdateZoneRequest
 import com.closecircle.app.domain.durationOf
 import com.closecircle.app.domain.initialsOf
 import java.time.Instant
@@ -56,6 +59,27 @@ class AppRepository(private val api: CloseCircleApi) {
 
     suspend fun stopSharing(groupId: String) {
         api.stopSharing(groupId)
+    }
+
+    suspend fun zones(groupId: String): List<Zone> = api.zones(groupId).map {
+        Zone(it.zoneId, it.name, it.center.latitude, it.center.longitude, it.radiusM, it.enabled)
+    }
+
+    suspend fun createZone(groupId: String, name: String, latitude: Double, longitude: Double, radiusM: Int) {
+        api.createZone(groupId, CreateZoneRequest(name, CenterDto(latitude, longitude), radiusM))
+    }
+
+    /** Sends the whole edited zone; the server keeps the ID, the group and who created it. */
+    suspend fun updateZone(groupId: String, zone: Zone) {
+        api.updateZone(groupId, zone.id, UpdateZoneRequest(zone.name, CenterDto(zone.latitude, zone.longitude), zone.radiusM, zone.enabled))
+    }
+
+    suspend fun setZoneEnabled(groupId: String, zoneId: String, enabled: Boolean) {
+        api.updateZone(groupId, zoneId, UpdateZoneRequest(enabled = enabled))
+    }
+
+    suspend fun deleteZone(groupId: String, zoneId: String) {
+        api.deleteZone(groupId, zoneId)
     }
 
     private fun LatestLocationDto.toMember(now: Long): Member {

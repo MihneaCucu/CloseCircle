@@ -11,6 +11,8 @@ import com.closecircle.app.data.api.LatestLocationDto
 import com.closecircle.app.data.api.LocationDto
 import com.closecircle.app.data.api.ReceivedInvitationDto
 import com.closecircle.app.data.api.SharedGroupDto
+import com.closecircle.app.data.api.CenterDto
+import com.closecircle.app.data.api.ZoneDto
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -163,5 +165,28 @@ class RepositoryTest {
         assertEquals("EXPIRED", sent.status)
         repo.invite("g1", "elena@b.ro")
         assertTrue(api.calls.contains("invite g1 elena@b.ro"))
+    }
+
+    @Test
+    fun zonesAreMappedAndChangedThroughTheApi() = runBlocking {
+        api.zones["g1"] = mutableListOf(ZoneDto("z1", "g1", "Acasă", CenterDto(44.4268, 26.1025), 150, true))
+        val z = repo.zones("g1").single()
+        assertEquals("Acasă", z.name)
+        assertEquals(44.4268, z.latitude, 0.0)
+        assertEquals(26.1025, z.longitude, 0.0)
+        assertEquals(150, z.radiusM)
+        assertTrue(z.enabled)
+
+        repo.updateZone("g1", z.copy(name = "Casa", radiusM = 200))
+        repo.setZoneEnabled("g1", "z1", false)
+        val changed = repo.zones("g1").single()
+        assertEquals("Casa", changed.name)
+        assertEquals(200, changed.radiusM)
+        assertFalse(changed.enabled)
+
+        repo.createZone("g1", "Școala", 44.0, 26.0, 300)
+        assertEquals(listOf("Școala", "Casa"), repo.zones("g1").map { it.name })
+        repo.deleteZone("g1", "z1")
+        assertEquals(listOf("Școala"), repo.zones("g1").map { it.name })
     }
 }

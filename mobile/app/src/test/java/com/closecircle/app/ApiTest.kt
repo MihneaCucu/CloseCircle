@@ -178,6 +178,38 @@ class ApiTest {
     }
 
     @Test
+    fun zonesUseTheRoutesAndShapesOfTheBackend() = runBlocking {
+        val zone = """{"zoneId":"z1","groupId":"g1","name":"Acasă","center":{"latitude":44.4268,"longitude":26.1025},"radiusM":150,"enabled":true,"createdBy":"u1","createdAt":"2026-12-09T10:00:00Z"}"""
+        server.enqueue(json("""{"items":[$zone],"nextCursor":null}"""))
+        server.enqueue(json(zone, 201))
+        server.enqueue(json(zone.replace("150", "500")))
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        val listed = api.zones("g1").single()
+        assertEquals(44.4268, listed.center.latitude, 0.0)
+        assertEquals("/api/v1/groups/g1/zones?limit=100", server.takeRequest().path)
+
+        api.createZone("g1", com.closecircle.app.data.api.CreateZoneRequest("Acasă", com.closecircle.app.data.api.CenterDto(44.4268, 26.1025), 150))
+        val post = server.takeRequest()
+        assertEquals("POST", post.method)
+        assertEquals("/api/v1/groups/g1/zones", post.path)
+        // "enabled" is left out, so the server's default (active) applies
+        assertEquals("""{"name":"Acasă","center":{"latitude":44.4268,"longitude":26.1025},"radiusM":150}""", post.body.readUtf8())
+
+        assertEquals(500, api.updateZone("g1", "z1", com.closecircle.app.data.api.UpdateZoneRequest(radiusM = 500)).radiusM)
+        val patch = server.takeRequest()
+        assertEquals("PATCH", patch.method)
+        assertEquals("/api/v1/groups/g1/zones/z1", patch.path)
+        // only the changed field is sent
+        assertEquals("""{"radiusM":500}""", patch.body.readUtf8())
+
+        api.deleteZone("g1", "z1")
+        val delete = server.takeRequest()
+        assertEquals("DELETE", delete.method)
+        assertEquals("/api/v1/groups/g1/zones/z1", delete.path)
+    }
+
+    @Test
     fun anInvitationConflictKeepsItsCode() = runBlocking {
         server.enqueue(json("""{"code":"ALREADY_MEMBER","title":"Already a member","status":409}""", 409))
         try {

@@ -7,13 +7,16 @@ import com.closecircle.app.data.TokenStore
 import com.closecircle.app.data.api.ApiException
 import com.closecircle.app.data.api.AuthResponse
 import com.closecircle.app.data.api.CloseCircleApi
+import com.closecircle.app.data.api.CreateZoneRequest
 import com.closecircle.app.data.api.GroupDto
 import com.closecircle.app.data.api.InvitationDto
 import com.closecircle.app.data.api.LatestLocationDto
 import com.closecircle.app.data.api.ReceivedInvitationDto
 import com.closecircle.app.data.api.SharedGroupDto
 import com.closecircle.app.data.api.SharingDto
+import com.closecircle.app.data.api.UpdateZoneRequest
 import com.closecircle.app.data.api.UserDto
+import com.closecircle.app.data.api.ZoneDto
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -40,7 +43,11 @@ class FakeApi : CloseCircleApi {
     var latest = mutableMapOf<String, List<LatestLocationDto>>()
     var received = mutableListOf<ReceivedInvitationDto>()
     var sent = mutableMapOf<String, List<InvitationDto>>()
+    var zones = mutableMapOf<String, MutableList<ZoneDto>>()
     var failNext: ApiException? = null
+
+    /** Fails only the zone list, to prove a server without zone routes does not break the rest. */
+    var failZones: ApiException? = null
 
     /** Fails only the invitation list, to prove a server without invitation routes does not break the rest. */
     var failReceived: ApiException? = null
@@ -115,5 +122,35 @@ class FakeApi : CloseCircleApi {
         call("received")
         failReceived?.let { throw it }
         return received.toList()
+    }
+
+    override suspend fun zones(groupId: String): List<ZoneDto> {
+        call("zones $groupId")
+        failZones?.let { throw it }
+        return zones[groupId].orEmpty().toList()
+    }
+
+    override suspend fun createZone(groupId: String, request: CreateZoneRequest): ZoneDto {
+        call("createZone $groupId ${request.name} ${request.center.latitude},${request.center.longitude} ${request.radiusM}")
+        val list = zones.getOrPut(groupId) { mutableListOf() }
+        return ZoneDto("z-${list.size + 1}", groupId, request.name, request.center, request.radiusM, request.enabled ?: true).also { list.add(0, it) }
+    }
+
+    override suspend fun updateZone(groupId: String, zoneId: String, change: UpdateZoneRequest): ZoneDto {
+        call("updateZone $groupId $zoneId")
+        val list = zones[groupId] ?: throw ApiException(404, "ZONE_NOT_FOUND")
+        val i = list.indexOfFirst { it.zoneId == zoneId }.takeIf { it >= 0 } ?: throw ApiException(404, "ZONE_NOT_FOUND")
+        val z = list[i]
+        return z.copy(
+            name = change.name ?: z.name,
+            center = change.center ?: z.center,
+            radiusM = change.radiusM ?: z.radiusM,
+            enabled = change.enabled ?: z.enabled,
+        ).also { list[i] = it }
+    }
+
+    override suspend fun deleteZone(groupId: String, zoneId: String) {
+        call("deleteZone $groupId $zoneId")
+        if (zones[groupId]?.removeAll { it.zoneId == zoneId } != true) throw ApiException(404, "ZONE_NOT_FOUND")
     }
 }

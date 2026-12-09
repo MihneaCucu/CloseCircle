@@ -18,6 +18,9 @@ data class Group(
     val role: String? = null,
 ) {
     val canInvite: Boolean get() = role == "OWNER" || role == "ADMIN"
+
+    /** Creating, editing and deleting zones is also limited to the owner and admins (the backend enforces it). */
+    val canManageZones: Boolean get() = canInvite
 }
 
 data class Member(
@@ -37,7 +40,17 @@ data class Invite(val id: String, val by: String, val group: String, val expires
 /** An invitation the owner or an admin sent from this group. [status] is PENDING, EXPIRED, ACCEPTED or REVOKED. */
 data class SentInvite(val id: String, val email: String, val status: String, val expiresAt: Long)
 
-// The types below are not served by the backend yet (no zone or notification endpoints on dev).
+/** A circular zone of the selected group: a center in WGS 84 degrees and a radius in metres. */
+data class Zone(
+    val id: String,
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val radiusM: Int,
+    val enabled: Boolean,
+)
+
+// The types below are not served by the backend yet (no notification endpoints on dev).
 
 enum class AlertKind { ARRIVE, LEAVE, STOP, EXPIRED }
 
@@ -51,5 +64,3 @@ data class AlertItem(
     val meta: String,
     val delayMin: Int,
 )
-
-data class Zone(val id: String, val name: String, val sub: String, val home: Boolean)
