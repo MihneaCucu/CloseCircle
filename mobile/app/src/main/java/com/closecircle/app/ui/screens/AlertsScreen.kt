@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.sp
 import com.closecircle.app.data.AlertItem
 import com.closecircle.app.data.AlertKind
 import com.closecircle.app.domain.dayText
-import com.closecircle.app.domain.isDelayed
 import com.closecircle.app.domain.leftText
 import com.closecircle.app.ui.AppViewModel
 import com.closecircle.app.ui.Cap
@@ -140,7 +139,7 @@ private fun AlertRow(a: AlertItem, isNew: Boolean) {
                         color = c.accentFg, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold,
                     )
                 }
-                if (isDelayed(a.delayMin)) {
+                if (a.delayed) {
                     Text(
                         "ÎNTÂRZIAT ${a.delayMin} MIN",
                         Modifier.padding(top = 6.dp).clip(CircleShape).background(c.amberBg).padding(horizontal = 10.dp, vertical = 4.dp),

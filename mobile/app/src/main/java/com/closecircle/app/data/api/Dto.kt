@@ -130,6 +130,8 @@ data class NotificationDataDto(
     val zoneId: String? = null,
     val zoneName: String? = null,
     val eventAt: String? = null,
+    /** Set by the server when the notification was created more than 15 minutes after the event (T-16). */
+    val delayed: Boolean? = null,
 )
 
 /** A stored notification (docs/api-contract.md, "Notifications"). [type] is ZONE_ENTRY or ZONE_EXIT for now. */

@@ -45,7 +45,8 @@ class SystemAlertNotifier(private val context: Context) : AlertNotifier {
             val notification = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(a.sentence)
-                .setContentText(a.meta)
+                // For a late one the text says "Primită 08:10 · eveniment real 07:40", and the time shown is the event's.
+                .setContentText(if (a.delayed) "Întârziată ${a.delayMin} min · ${a.meta}" else a.meta)
                 .setWhen(a.at)
                 .setShowWhen(true)
                 .setContentIntent(open)

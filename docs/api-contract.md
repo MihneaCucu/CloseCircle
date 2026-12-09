@@ -412,9 +412,16 @@ Precise coordinates, location payloads, authorization headers, and invitation to
 - Every accepted location upload is checked against the group's **enabled** zones (great-circle distance ≤ `radiusM` means inside). Points with `accuracyM` over 500 m are stored but ignored here.
 - An entry or exit is confirmed after **2 consecutive points** on the new side. A member going back and forth at the border produces nothing. The first confirmation for a member and zone only sets a baseline and notifies nobody, so creating or moving a zone never announces an "arrival". Changing a zone's center, radius or `enabled` flag starts that baseline again. Points not newer than the last one processed are ignored for zone state.
 - A confirmed change stores one notification for **every other member** of the group (not the member who moved), with `type` `ZONE_ENTRY` or `ZONE_EXIT` and `data` `{memberId, displayName, zoneId, zoneName, eventAt}`. `eventAt` is the `recordedAt` of the first point on the new side. A retried upload never stores a second copy.
-- `GET /notifications` lists only the caller's notifications, newest first, with `unreadOnly` (default `false`), `limit` and `cursor`. `readAt` is always present (`null` while unread).
+- `GET /notifications` lists only the caller's notifications, newest event first (see T-16 below), with `unreadOnly` (default `false`), `limit` and `cursor`. `readAt` is always present (`null` while unread).
 - `PATCH /notifications/{notificationId}` accepts exactly `{"read":true}` (anything else: `400 VALIDATION_ERROR`). Marking again keeps the first `readAt`. Someone else's or a missing notification: `404 NOTIFICATION_NOT_FOUND`.
-- Not yet: choosing which people and zones notify you (CF-21), the "delayed" mark (T-16), push to a closed app (phase 2).
+- Not yet: choosing which people and zones notify you (CF-21), push to a closed app (phase 2).
+
+**Implemented in SCRUM-25 (T-16), delayed notifications:**
+
+- `data.delayed` is `true` when the notification was created **more than 15 minutes** after `data.eventAt` (CF-24); exactly 15 minutes is on time. It is decided once, when the notification is stored. Clients show the real event time (`eventAt`) next to when it arrived (`createdAt`). Notifications stored before T-16 have no `delayed` field; clients apply the same rule to them.
+- `GET /notifications` is ordered by **when the event happened** (`eventAt`), newest first, not by `createdAt`: a late upload appears where it belongs, not on top. Events with the same time keep the order in which they were stored, and when one point leaves a zone and enters another, the exit is stored first. The cursor encodes this order; it is still opaque.
+- Late points cannot reorder a member's zone history: a point not newer than the last one processed for that member and zone does not change the zone state (see T-13 above).
+
 
 ### Simulator
 

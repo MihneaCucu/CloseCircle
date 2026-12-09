@@ -213,6 +213,96 @@ class ZoneNotificationIntegrationTest extends PostgresIntegrationTest {
         assertThat(notificationsOf(stranger)).isEmpty();
     }
 
+    // --- T-16: delayed notifications and the order of events ---
+
+    @Test
+    void anEventUploadedOnTimeIsNotDelayed() throws Exception {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        uploadAt(ana, AWAY_LAT, HOME_LON, now.minusSeconds(40));
+        uploadAt(ana, AWAY_LAT, HOME_LON, now.minusSeconds(30));
+        uploadAt(ana, HOME_LAT, HOME_LON, now.minusSeconds(20));
+        uploadAt(ana, HOME_LAT, HOME_LON, now.minusSeconds(10));
+
+        JsonNode n = notificationsOf(owner).get(0);
+        assertThat(n.at("/data/delayed").asBoolean(true)).isFalse();
+        assertThat(Instant.parse(n.at("/data/eventAt").asText())).isEqualTo(now.minusSeconds(20));
+    }
+
+    @Test
+    void anEventUploadedLateIsMarkedDelayedAndKeepsItsRealTime() throws Exception {
+        // The phone was offline: points recorded about 55 minutes ago arrive only now.
+        upload(ana, AWAY_LAT, HOME_LON);
+        upload(ana, AWAY_LAT, HOME_LON);
+        Instant firstInside = upload(ana, HOME_LAT, HOME_LON);
+        upload(ana, HOME_LAT, HOME_LON);
+
+        JsonNode n = notificationsOf(owner).get(0);
+        assertThat(n.at("/data/delayed").asBoolean(false)).isTrue();
+        Instant eventAt = Instant.parse(n.at("/data/eventAt").asText());
+        Instant createdAt = Instant.parse(n.get("createdAt").asText());
+        assertThat(eventAt).isEqualTo(firstInside);
+        assertThat(createdAt).isAfter(eventAt.plus(NotificationService.DELAYED_AFTER));
+    }
+
+    @Test
+    void aLateEventIsListedWhereItHappenedNotOnTop() throws Exception {
+        startSharing(mihai, groupId);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        // Mihai arrives home now and is uploaded at once.
+        uploadAt(mihai, AWAY_LAT, HOME_LON, now.minusSeconds(40));
+        uploadAt(mihai, AWAY_LAT, HOME_LON, now.minusSeconds(30));
+        uploadAt(mihai, HOME_LAT, HOME_LON, now.minusSeconds(20));
+        uploadAt(mihai, HOME_LAT, HOME_LON, now.minusSeconds(10));
+        // Ana arrived about 55 minutes ago, but her phone uploads only after Mihai's.
+        upload(ana, AWAY_LAT, HOME_LON);
+        upload(ana, AWAY_LAT, HOME_LON);
+        upload(ana, HOME_LAT, HOME_LON);
+        upload(ana, HOME_LAT, HOME_LON);
+
+        JsonNode items = notificationsOf(owner);
+        assertThat(items.findValuesAsText("displayName")).containsExactly("Mihai", "Ana");
+        assertThat(items.get(1).at("/data/delayed").asBoolean()).isTrue();
+        // The late one was created last, yet it is listed by when it happened.
+        assertThat(Instant.parse(items.get(1).get("createdAt").asText()))
+                .isAfter(Instant.parse(items.get(0).get("createdAt").asText()));
+    }
+
+    @Test
+    void leavingOneZoneIntoAnotherKeepsExitBeforeEntry() throws Exception {
+        // A second zone about 330 m north of home: one point can leave home and enter it.
+        double schoolLat = HOME_LAT + 0.003;
+        UUID school = createZone(owner, groupId, "Școala", schoolLat, HOME_LON);
+        upload(ana, HOME_LAT, HOME_LON);
+        upload(ana, HOME_LAT, HOME_LON);
+        Instant moved = upload(ana, schoolLat, HOME_LON);
+        upload(ana, schoolLat, HOME_LON);
+
+        JsonNode items = notificationsOf(owner);
+        assertThat(items).hasSize(2);
+        // Same event time, newest first: the entry into school above the exit from home.
+        assertThat(items.get(0).get("type").asText()).isEqualTo("ZONE_ENTRY");
+        assertThat(items.get(0).at("/data/zoneId").asText()).isEqualTo(school.toString());
+        assertThat(items.get(1).get("type").asText()).isEqualTo("ZONE_EXIT");
+        assertThat(items.get(1).at("/data/zoneId").asText()).isEqualTo(zoneId.toString());
+        assertThat(items.findValuesAsText("eventAt")).containsOnly(moved.toString());
+
+        // Paging one at a time keeps the same order.
+        JsonNode first = body(mvc.perform(get("/api/v1/notifications").param("limit", "1")
+                .header("Authorization", owner.bearer())));
+        assertThat(first.at("/items/0/type").asText()).isEqualTo("ZONE_ENTRY");
+        mvc.perform(get("/api/v1/notifications").param("limit", "1").param("cursor", first.get("nextCursor").asText())
+                        .header("Authorization", owner.bearer()))
+                .andExpect(jsonPath("$.items[0].type").value("ZONE_EXIT"))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+    }
+
+    @Test
+    void aCursorFromAnotherListIsRejected() throws Exception {
+        mvc.perform(get("/api/v1/notifications").param("cursor", "garbage").header("Authorization", owner.bearer()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
+    }
+
     // --- Reading and marking notifications ---
 
     @Test
@@ -307,6 +397,11 @@ class ZoneNotificationIntegrationTest extends PostgresIntegrationTest {
 
     private Instant upload(TestUser user, double lat, double lon) throws Exception {
         return upload(user, lat, lon, 15.0, null);
+    }
+
+    /** A point recorded at an exact time, for scenarios that mix recent and late uploads. */
+    private void uploadAt(TestUser user, double lat, double lon, Instant at) throws Exception {
+        postLocation(user, lat, lon, 15.0, at, null).andExpect(status().isCreated());
     }
 
     private Instant upload(TestUser user, double lat, double lon, Double accuracy, UUID key) throws Exception {

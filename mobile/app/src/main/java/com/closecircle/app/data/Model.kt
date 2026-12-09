@@ -65,6 +65,8 @@ data class AlertItem(
     /** When it happened (epoch milliseconds): for zone events, when the first point on the new side was recorded. */
     val at: Long = 0,
     val unread: Boolean = false,
+    /** The phone uploaded late: the alert came [delayMin] minutes after the event, and [meta] shows both times. */
+    val delayed: Boolean = false,
 ) {
     /** One line for a system notification: "Ana a ajuns la Acasă". */
     val sentence: String get() = who + verb + what + tail
