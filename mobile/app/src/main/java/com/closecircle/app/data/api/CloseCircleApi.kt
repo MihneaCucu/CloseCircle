@@ -28,6 +28,15 @@ interface CloseCircleApi {
     /** Pending invitations sent to the caller's account email. */
     suspend fun receivedInvitations(): List<ReceivedInvitationDto>
 
+    /**
+     * Joins the group as a MEMBER. Throws ApiException with code INVITATION_EXPIRED, INVITATION_NOT_PENDING (already
+     * answered), INVITATION_NOT_FOUND or ALREADY_MEMBER.
+     */
+    suspend fun acceptInvitation(invitationId: String)
+
+    /** Closes the invitation without joining. Same error codes as [acceptInvitation], except ALREADY_MEMBER. */
+    suspend fun declineInvitation(invitationId: String)
+
     /** The group's zones, newest first. Any member may read them. */
     suspend fun zones(groupId: String): List<ZoneDto>
 
@@ -88,6 +97,13 @@ class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
 
     override suspend fun receivedInvitations(): List<ReceivedInvitationDto> =
         client.send("GET", "/api/v1/invitations?limit=100") { json.decodeFromString<Page<ReceivedInvitationDto>>(it).items }
+
+    // The membership in the response is not needed: the app reloads its groups right after.
+    override suspend fun acceptInvitation(invitationId: String) =
+        client.send("POST", "/api/v1/invitations/$invitationId/accept") { }
+
+    override suspend fun declineInvitation(invitationId: String) =
+        client.send("POST", "/api/v1/invitations/$invitationId/decline") { }
 
     // shortcut: first page only (up to 100 zones per group); follow nextCursor if a group ever needs more
     override suspend fun zones(groupId: String): List<ZoneDto> =

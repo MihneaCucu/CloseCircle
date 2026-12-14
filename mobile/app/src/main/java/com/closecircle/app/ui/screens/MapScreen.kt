@@ -222,6 +222,7 @@ private fun SentRow(inv: SentInvite, now: Long) {
         "PENDING" -> "În așteptare · expiră în ${leftText(inv.expiresAt - now)}"
         "EXPIRED" -> "Expirată"
         "ACCEPTED" -> "Acceptată"
+        "DECLINED" -> "Refuzată"
         else -> "Anulată"
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
