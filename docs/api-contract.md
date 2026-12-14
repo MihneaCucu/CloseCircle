@@ -1,6 +1,6 @@
 # CloseCircle REST API contract
 
-**Status:** Draft v0.1 — proposed for review under SCRUM-42. Android, React, simulator, and backend owners must review the open decisions before client implementation. The `dev` baseline includes infrastructure health/info, latest-member-location reads and own-location uploads, with optional freshness/accuracy metadata. PRs #1-5 were reviewed and merged on 15 November 2026. The SCRUM-15 per-group sharing settings routes (`GET`/`PUT`/`DELETE /api/v1/groups/{groupId}/me/sharing` and `GET /api/v1/users/me/sharing`, SCRUM-15/16/17/18) are implemented on their feature branch. SCRUM-41 adds account registration and login (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`) and `GET /api/v1/users/me`; SCRUM-11 adds group creation and listing (`POST /api/v1/groups`, `GET /api/v1/groups`). SCRUM-12 adds invitations (`POST`/`GET /api/v1/groups/{groupId}/invitations` and `GET /api/v1/invitations`). SCRUM-23 (T-12) adds zone management (`GET`/`POST /api/v1/groups/{groupId}/zones`, `PATCH`/`DELETE /api/v1/groups/{groupId}/zones/{zoneId}`). SCRUM-24 (T-13) adds arrival/departure notifications (`GET /api/v1/notifications`, `PATCH /api/v1/notifications/{notificationId}`). Other business routes remain proposals until their owners integrate them.
+**Status:** Draft v0.1 — proposed for review under SCRUM-42. Android, React, simulator, and backend owners must review the open decisions before client implementation. The `dev` baseline includes infrastructure health/info, latest-member-location reads and own-location uploads, with optional freshness/accuracy metadata. PRs #1-5 were reviewed and merged on 15 November 2026. The SCRUM-15 per-group sharing settings routes (`GET`/`PUT`/`DELETE /api/v1/groups/{groupId}/me/sharing` and `GET /api/v1/users/me/sharing`, SCRUM-15/16/17/18) are implemented on their feature branch. SCRUM-41 adds account registration and login (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`) and `GET /api/v1/users/me`; SCRUM-11 adds group creation and listing (`POST /api/v1/groups`, `GET /api/v1/groups`). SCRUM-12 adds invitations (`POST`/`GET /api/v1/groups/{groupId}/invitations` and `GET /api/v1/invitations`). SCRUM-14 adds the member list and leaving/removing (`GET /api/v1/groups/{groupId}/members`, `DELETE /api/v1/groups/{groupId}/members/{userId}`). SCRUM-23 (T-12) adds zone management (`GET`/`POST /api/v1/groups/{groupId}/zones`, `PATCH`/`DELETE /api/v1/groups/{groupId}/zones/{zoneId}`). SCRUM-24 (T-13) adds arrival/departure notifications (`GET /api/v1/notifications`, `PATCH /api/v1/notifications/{notificationId}`). Other business routes remain proposals until their owners integrate them.
 
 For the merged SCRUM-19/20/21/22/43 location backend, use the [machine-readable integration contract](contracts/README.md). It records tested read/upload behavior, including configurable metadata, offset timestamp normalization, conservative consent checks and idempotent retries. It is a review draft; these routes are implemented in this checkout, while deployed availability and client acceptance must be checked separately. Its feature details take precedence over older location proposals below for integration testing, without implying team approval.
 
@@ -91,7 +91,7 @@ All other current backend routes require a valid Bearer JWT. The business routes
 | `GET /groups/{groupId}/members` | Group member | User, Admin | UUID `groupId`; `limit`, `cursor` | `200 Page<Member>` |
 | `PATCH /groups/{groupId}/members/{userId}` | Owner | User, Admin | UUIDs; `UpdateMemberRoleRequest` | `200 Member` |
 | `POST /groups/{groupId}/owner` | Current owner | User, Admin | UUID `groupId`; `TransferOwnerRequest` | `200 OwnerTransferResponse` |
-| `DELETE /groups/{groupId}/members/{userId}` | Owner or Admin | User, Admin | UUIDs | `204` |
+| `DELETE /groups/{groupId}/members/{userId}` | Owner or Admin; any member for themselves (leaving) | User, Admin | UUIDs | `204` |
 | `POST /groups/{groupId}/invitations` | Owner or Admin | User, Admin | UUID `groupId`; `CreateInvitationRequest` | `201 Invitation` |
 | `GET /groups/{groupId}/invitations` | Owner or Admin | User, Admin | UUID `groupId`; optional `status`, `limit`, `cursor` | `200 Page<Invitation>` |
 | `DELETE /groups/{groupId}/invitations/{invitationId}` | Owner or Admin | User, Admin | UUIDs | `204` |
@@ -225,6 +225,14 @@ Creating a group makes the caller its `OWNER` in the same transaction (the Jira 
 ```
 
 Ownership transfer is atomic; the previous owner becomes `ADMIN` by default (proposed behavior).
+
+**Implemented in SCRUM-14 (member list, leaving and removing):**
+
+- `GET /groups/{groupId}/members` returns `Page<Member>` (`{userId, displayName, role, joinedAt}`, never the email), oldest member first by `(joinedAt, userId)`, with the standard `limit`/`cursor` pagination. Any current member may read it; anyone else gets `404 GROUP_NOT_FOUND`.
+- `DELETE /groups/{groupId}/members/{userId}` returns `204`. With the caller's own `userId` it means leaving the group. `OWNER` may remove anyone; `ADMIN` may remove admins and members but not the owner; `MEMBER` may only leave (`403 INSUFFICIENT_ROLE` otherwise). A target who is not in the group returns `404 MEMBER_NOT_FOUND`; a caller who is not in it, `404 GROUP_NOT_FOUND`.
+- The owner may leave only as the group's last member, and the group is then deleted with its zones and invitations (database cascade). While other members remain, the owner gets `409 OWNER_CANNOT_LEAVE`. Ownership transfer is not implemented.
+- Removing a membership deletes the member's sharing settings, location history and zone presence in that group (database cascade), so they stop seeing the group's locations and their own location disappears at once; their later reads and uploads in that group return `404 GROUP_NOT_FOUND`. Notifications they already received are kept; new ones only go to current members. A removed person can be invited again.
+- The target's membership row is locked during removal, so two removals of the same member produce one `204` and one `404`. When the owner leaves, the group's invitations and then the group row are locked (the same order as accepting an invitation), so nobody can join while the owner is checked to be alone.
 
 ### Invitations
 
