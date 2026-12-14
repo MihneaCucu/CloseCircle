@@ -34,6 +34,19 @@ data class Member(
     val longitude: Double? = null,
 )
 
+/** Someone in a group as the member list shows them: everyone, whether they share or not. [role] is OWNER, ADMIN or MEMBER. */
+data class Person(val id: String, val name: String, val role: String)
+
+/**
+ * Whether the signed-in user (role [Group.role], id [myId]) may remove [p]. Same rule as the backend, which enforces it:
+ * the owner removes anyone, an admin anyone but the owner, a member nobody. Removing yourself is leaving, not this.
+ */
+fun Group.canRemove(p: Person, myId: String?): Boolean =
+    p.id != myId && (role == "OWNER" || (role == "ADMIN" && p.role != "OWNER"))
+
+/** Everyone may leave, except the owner while others remain; the owner who is alone leaves and the group is deleted. */
+fun Group.canLeave(memberCount: Int): Boolean = role != "OWNER" || memberCount <= 1
+
 /** An invitation waiting for the signed-in user. [expiresAt] is epoch milliseconds. */
 data class Invite(val id: String, val by: String, val group: String, val expiresAt: Long)
 

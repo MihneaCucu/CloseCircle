@@ -8,6 +8,18 @@ interface CloseCircleApi {
     suspend fun groups(): List<GroupDto>
     suspend fun createGroup(name: String): GroupDto
 
+    /** The signed-in user; the app needs its id to tell "you" apart in a member list. */
+    suspend fun me(): UserDto
+
+    /** Everyone in the group with their role, oldest member first. Any member may read it. */
+    suspend fun groupMembers(groupId: String): List<MemberDto>
+
+    /**
+     * Removes [userId] from the group; with the caller's own id this is leaving. Throws ApiException with code
+     * INSUFFICIENT_ROLE, MEMBER_NOT_FOUND or OWNER_CANNOT_LEAVE (the owner, while other members remain).
+     */
+    suspend fun removeMember(groupId: String, userId: String)
+
     /** The groups the caller shares with right now (sharing on and not expired). */
     suspend fun mySharing(): List<SharedGroupDto>
 
@@ -74,6 +86,16 @@ class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
 
     override suspend fun createGroup(name: String): GroupDto =
         client.send("POST", "/api/v1/groups", json.encodeToString(CreateGroupRequest(name))) { json.decodeFromString<GroupDto>(it) }
+
+    override suspend fun me(): UserDto =
+        client.send("GET", "/api/v1/users/me") { json.decodeFromString<UserDto>(it) }
+
+    // shortcut: first page only (up to 100 members), like groups(); follow nextCursor for bigger groups
+    override suspend fun groupMembers(groupId: String): List<MemberDto> =
+        client.send("GET", "/api/v1/groups/$groupId/members?limit=100") { json.decodeFromString<Page<MemberDto>>(it).items }
+
+    override suspend fun removeMember(groupId: String, userId: String) =
+        client.send("DELETE", "/api/v1/groups/$groupId/members/$userId") { }
 
     override suspend fun mySharing(): List<SharedGroupDto> =
         client.send("GET", "/api/v1/users/me/sharing") { json.decodeFromString<SharedGroupsDto>(it).items }

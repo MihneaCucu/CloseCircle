@@ -46,8 +46,11 @@ public class GroupAccess {
 
     public static class InsufficientRoleException extends ApiProblem {
         InsufficientRoleException() {
-            super(HttpStatus.FORBIDDEN, "INSUFFICIENT_ROLE", "Insufficient role",
-                    "Only the group's owner or an admin can do this.");
+            this("Only the group's owner or an admin can do this.");
+        }
+
+        InsufficientRoleException(String detail) {
+            super(HttpStatus.FORBIDDEN, "INSUFFICIENT_ROLE", "Insufficient role", detail);
         }
     }
 }

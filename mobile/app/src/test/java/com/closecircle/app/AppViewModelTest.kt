@@ -10,6 +10,10 @@ import com.closecircle.app.data.api.InvitationDto
 import com.closecircle.app.data.api.InviterDto
 import com.closecircle.app.data.api.LatestLocationDto
 import com.closecircle.app.data.api.LocationDto
+import com.closecircle.app.data.api.MemberDto
+import com.closecircle.app.data.Person
+import com.closecircle.app.data.canLeave
+import com.closecircle.app.data.canRemove
 import com.closecircle.app.data.api.ReceivedInvitationDto
 import com.closecircle.app.data.api.SharedGroupDto
 import com.closecircle.app.data.AlertItem
@@ -287,6 +291,97 @@ class AppViewModelTest {
         v.selectGroup("g2") // MEMBER
         assertTrue(v.ui.value.sent.isEmpty())
         assertTrue(api.calls.none { it == "sent g2" })
+    }
+
+    // members: leave a group or remove someone (SCRUM-14)
+
+    private fun person(id: String, name: String, role: String) = MemberDto(id, name, role, "2026-12-01T09:00:00Z")
+
+    /** g1: the signed-in user (u1) owns it with Dan (admin) and Ioana (member). g2: u1 is a plain member. */
+    private fun withPeople() {
+        api.people["g1"] = mutableListOf(person("u1", "Ana", "OWNER"), person("u2", "Dan", "ADMIN"), person("u3", "Ioana", "MEMBER"))
+        api.people["g2"] = mutableListOf(person("u4", "Bunica", "OWNER"), person("u1", "Ana", "MEMBER"))
+    }
+
+    @Test
+    fun theMemberListShowsEveryoneAndKnowsWhoIsMe() {
+        withPeople()
+        val v = signedIn()
+        v.openMembers(v.ui.value.group!!)
+        assertEquals(listOf("Ana", "Dan", "Ioana"), v.ui.value.people!!.map { it.name })
+        assertEquals(listOf("OWNER", "ADMIN", "MEMBER"), v.ui.value.people!!.map { it.role })
+        assertEquals("u1", v.ui.value.myId)
+        v.closeMembers()
+        assertNull(v.ui.value.people)
+    }
+
+    @Test
+    fun theOwnerRemovesAMemberAndTheListUpdates() {
+        withPeople()
+        val v = signedIn()
+        val g = v.ui.value.group!!
+        v.openMembers(g)
+        v.removeMember(g, v.ui.value.people!!.single { it.name == "Ioana" })
+        assertTrue("removeMember g1 u3" in api.calls)
+        assertEquals(listOf("Ana", "Dan"), v.ui.value.people!!.map { it.name })
+        assertEquals(2, v.ui.value.groups.single { it.id == "g1" }.members)
+        assertEquals("Ioana a fost eliminat din Familia", v.ui.value.toast)
+    }
+
+    @Test
+    fun leavingAGroupClosesTheListAndMovesToAnotherGroup() {
+        withPeople()
+        val v = signedIn()
+        v.selectGroup("g2")
+        v.openMembers(v.ui.value.group!!)
+        v.leaveGroup(v.ui.value.group!!)
+        assertTrue("removeMember g2 u1" in api.calls)
+        assertNull(v.ui.value.people)
+        assertEquals(listOf("g1"), v.ui.value.groups.map { it.id })
+        assertEquals("g1", v.ui.value.groupId)
+        assertEquals("Ai părăsit grupul Bunicii", v.ui.value.toast)
+    }
+
+    @Test
+    fun theOwnerWhoIsAloneLeavesAndTheGroupIsDeleted() {
+        api.people["g1"] = mutableListOf(person("u1", "Ana", "OWNER"))
+        val v = signedIn()
+        v.openMembers(v.ui.value.group!!)
+        v.leaveGroup(v.ui.value.group!!)
+        assertTrue(v.ui.value.groups.none { it.id == "g1" })
+        assertEquals("Grupul Familia a fost șters", v.ui.value.toast)
+    }
+
+    @Test
+    fun theOwnerWithOtherMembersIsToldToRemoveThemFirst() {
+        withPeople()
+        val v = signedIn()
+        v.openMembers(v.ui.value.group!!)
+        v.leaveGroup(v.ui.value.group!!)
+        assertEquals("Elimină mai întâi ceilalți membri, apoi poți părăsi grupul.", v.ui.value.toast)
+        assertTrue(v.ui.value.groups.any { it.id == "g1" })
+    }
+
+    @Test
+    fun whoMayRemoveWhomAndWhoMayLeaveFollowTheBackendRules() {
+        val v = signedIn()
+        val owned = v.ui.value.groups.single { it.id == "g1" } // OWNER
+        val joined = v.ui.value.groups.single { it.id == "g2" } // MEMBER
+        val admin = owned.copy(role = "ADMIN")
+        val owner = Person("u9", "Bunica", "OWNER")
+        val other = Person("u2", "Dan", "ADMIN")
+        val me = Person("u1", "Ana", "MEMBER")
+
+        assertTrue(owned.canRemove(other, "u1"))
+        assertTrue(admin.canRemove(other, "u1"))
+        assertFalse(admin.canRemove(owner, "u1"))
+        assertFalse(joined.canRemove(other, "u1"))
+        assertFalse(owned.canRemove(me, "u1")) // removing yourself is leaving
+
+        assertTrue(joined.canLeave(5))
+        assertTrue(admin.canLeave(5))
+        assertFalse(owned.canLeave(3))
+        assertTrue(owned.canLeave(1))
     }
 
     @Test
