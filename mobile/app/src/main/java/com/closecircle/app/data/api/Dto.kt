@@ -23,6 +23,10 @@ data class GroupDto(val groupId: String, val name: String, val memberCount: Long
 @Serializable
 data class CreateGroupRequest(val name: String)
 
+/** One entry of a group's member list: everyone in the group, whether they share or not. No email. */
+@Serializable
+data class MemberDto(val userId: String, val displayName: String, val role: String, val joinedAt: String)
+
 @Serializable
 data class Page<T>(val items: List<T>, val nextCursor: String? = null)
 

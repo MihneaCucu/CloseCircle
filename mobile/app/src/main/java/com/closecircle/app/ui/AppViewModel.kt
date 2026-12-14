@@ -13,6 +13,7 @@ import com.closecircle.app.data.DurId
 import com.closecircle.app.data.Group
 import com.closecircle.app.data.Invite
 import com.closecircle.app.data.Member
+import com.closecircle.app.data.Person
 import com.closecircle.app.data.SentInvite
 import com.closecircle.app.data.Session
 import com.closecircle.app.data.UserPrefs
@@ -62,6 +63,10 @@ data class UiState(
     val zones: List<Zone> = emptyList(),
     /** Which arrivals/departures the user wants to hear about ("zoneId-memberId-in|out"). Kept on the phone for now. */
     val zoneNotify: Set<String> = emptySet(),
+    /** Everyone in the selected group, while its member list is open; null when the list is closed. */
+    val people: List<Person>? = null,
+    /** The signed-in user's id, loaded with the first member list (it marks "you" there). */
+    val myId: String? = null,
 ) {
     val group: Group? get() = groups.firstOrNull { it.id == groupId }
 
@@ -276,6 +281,39 @@ class AppViewModel(
         return null
     }
 
+    // members: leave the group or remove someone (SCRUM-14; the backend enforces who may remove whom)
+
+    /** Opens the member list of [g]: everyone in the group with their role, not only the members who share. */
+    fun openMembers(g: Group) {
+        viewModelScope.launch {
+            try {
+                val me = _ui.value.myId ?: repo.myUserId()
+                val people = repo.people(g.id)
+                _ui.update { it.copy(myId = me, people = people) }
+            } catch (e: ApiException) {
+                handle(e)
+            }
+        }
+    }
+
+    fun closeMembers() = _ui.update { it.copy(people = null) }
+
+    fun removeMember(g: Group, p: Person) = act("${p.name} a fost eliminat din ${g.name}") {
+        repo.removeMember(g.id, p.id)
+        val people = repo.people(g.id)
+        _ui.update { it.copy(people = people) }
+    }
+
+    /** Leaving closes the list; the refresh then moves to another group. The owner who is alone deletes the group. */
+    fun leaveGroup(g: Group) {
+        val me = _ui.value.myId ?: return
+        val deletes = g.role == "OWNER"
+        act(if (deletes) "Grupul ${g.name} a fost șters" else "Ai părăsit grupul ${g.name}") {
+            repo.removeMember(g.id, me)
+            _ui.update { it.copy(people = null) }
+        }
+    }
+
     /** Returns an error message, or null when the invitation was sent. Owner or admin only; the backend enforces it. */
     fun invite(g: Group, raw: String): String? {
         val email = raw.trim()
@@ -339,6 +377,8 @@ class AppViewModel(
             e.code == "ALREADY_MEMBER" -> "Persoana e deja membră a grupului."
             e.code == "INVITATION_ALREADY_PENDING" -> "Are deja o invitație în așteptare."
             e.code == "ZONE_NOT_FOUND" -> "Zona nu mai există."
+            e.code == "MEMBER_NOT_FOUND" -> "Persoana nu mai face parte din grup."
+            e.code == "OWNER_CANNOT_LEAVE" -> "Elimină mai întâi ceilalți membri, apoi poți părăsi grupul."
             e.status == 400 -> "Datele trimise nu sunt valide."
             e.status == 403 -> "Nu ai voie să faci asta."
             e.status == 404 -> "Grupul nu mai există sau nu mai ești membru."

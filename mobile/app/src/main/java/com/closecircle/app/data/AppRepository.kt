@@ -56,6 +56,14 @@ class AppRepository(private val api: CloseCircleApi) {
         api.createGroup(name)
     }
 
+    suspend fun myUserId(): String = api.me().userId
+
+    suspend fun people(groupId: String): List<Person> = api.groupMembers(groupId).map { Person(it.userId, it.displayName, it.role) }
+
+    suspend fun removeMember(groupId: String, userId: String) {
+        api.removeMember(groupId, userId)
+    }
+
     suspend fun startSharing(groupId: String, durId: DurId, customMin: Int?) {
         api.startSharing(groupId, if (durId == DurId.CUSTOM) customMin else durId.minutes)
     }
