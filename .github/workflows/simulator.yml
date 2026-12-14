@@ -1,0 +1,28 @@
+name: Simulator unit tests
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths: ['simulator/**', '.github/workflows/simulator.yml']
+  push:
+    branches: [dev, main]
+    paths: ['simulator/**', '.github/workflows/simulator.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Geometry, scenario plans, runner and command line
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run the simulator's unit tests (standard library only, no backend needed)
+        run: python -m unittest discover -s simulator/tests -t simulator -v
