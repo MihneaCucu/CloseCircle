@@ -346,10 +346,23 @@ class AppViewModel(
         act("Zona ${zone.name} a fost ștearsă") { repo.deleteZone(g.id, zone.id) }
     }
 
-    // not backed by the server yet
+    /** Accepting joins the group (sharing stays off until the user turns it on); declining only closes the invitation. */
+    fun answerInvite(inv: Invite, accept: Boolean) {
+        viewModelScope.launch {
+            try {
+                repo.answerInvite(inv.id, accept)
+                refreshNow()
+                toast(if (accept) "Te-ai alăturat grupului „${inv.group}”" else "Ai refuzat invitația în „${inv.group}”")
+            } catch (e: ApiException) {
+                // The shared ALREADY_MEMBER message talks about someone else being invited; here it is the user.
+                if (e.code == "ALREADY_MEMBER") toast("Ești deja membru al grupului „${inv.group}”.") else handle(e)
+                // Expired, already answered or gone: reload, so the card that can no longer be answered disappears.
+                if (e.status == 404 || e.status == 409) refreshNow()
+            }
+        }
+    }
 
-    // shortcut: accepting or declining has no endpoint on dev yet (SCRUM-13); call it here once it lands.
-    fun answerInvite() = toast("Acceptarea și refuzul invitațiilor vor fi disponibile în curând.")
+    // not backed by the server yet
 
     fun toggleZoneNotify(key: String) =
         _ui.update { it.copy(zoneNotify = if (key in it.zoneNotify) it.zoneNotify - key else it.zoneNotify + key) }
@@ -376,6 +389,9 @@ class AppViewModel(
             e.unreachable -> "Nu mă pot conecta la server."
             e.code == "ALREADY_MEMBER" -> "Persoana e deja membră a grupului."
             e.code == "INVITATION_ALREADY_PENDING" -> "Are deja o invitație în așteptare."
+            e.code == "INVITATION_EXPIRED" -> "Invitația a expirat. Cere una nouă."
+            e.code == "INVITATION_NOT_PENDING" -> "Ai răspuns deja la această invitație."
+            e.code == "INVITATION_NOT_FOUND" -> "Invitația nu mai există."
             e.code == "ZONE_NOT_FOUND" -> "Zona nu mai există."
             e.code == "MEMBER_NOT_FOUND" -> "Persoana nu mai face parte din grup."
             e.code == "OWNER_CANNOT_LEAVE" -> "Elimină mai întâi ceilalți membri, apoi poți părăsi grupul."

@@ -50,7 +50,7 @@ fun Group.canLeave(memberCount: Int): Boolean = role != "OWNER" || memberCount <
 /** An invitation waiting for the signed-in user. [expiresAt] is epoch milliseconds. */
 data class Invite(val id: String, val by: String, val group: String, val expiresAt: Long)
 
-/** An invitation the owner or an admin sent from this group. [status] is PENDING, EXPIRED, ACCEPTED or REVOKED. */
+/** An invitation the owner or an admin sent from this group. [status] is PENDING, EXPIRED, ACCEPTED, DECLINED or REVOKED. */
 data class SentInvite(val id: String, val email: String, val status: String, val expiresAt: Long)
 
 /** A circular zone of the selected group: a center in WGS 84 degrees and a radius in metres. */

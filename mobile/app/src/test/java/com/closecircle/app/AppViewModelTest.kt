@@ -248,12 +248,39 @@ class AppViewModelTest {
     }
 
     @Test
-    fun answeringAnInvitationSaysItIsNotAvailableYet() {
+    fun acceptingAnInvitationJoinsTheGroupAndRemovesTheCard() {
         api.received = mutableListOf(received())
         val v = signedIn()
-        v.answerInvite()
-        assertEquals("Acceptarea și refuzul invitațiilor vor fi disponibile în curând.", v.ui.value.toast)
-        assertEquals(1, v.ui.value.invites.size) // nothing was sent, so the invitation stays
+        v.answerInvite(v.ui.value.invites.single(), accept = true)
+        assertTrue("accept i1" in api.calls)
+        assertTrue(v.ui.value.invites.isEmpty())
+        assertTrue(v.ui.value.groups.any { it.id == "g9" && it.name == "Vacanța" })
+        assertEquals("Te-ai alăturat grupului „Vacanța”", v.ui.value.toast)
+    }
+
+    @Test
+    fun decliningAnInvitationRemovesTheCardWithoutJoining() {
+        api.received = mutableListOf(received())
+        val v = signedIn()
+        v.answerInvite(v.ui.value.invites.single(), accept = false)
+        assertTrue("decline i1" in api.calls)
+        assertTrue(v.ui.value.invites.isEmpty())
+        assertFalse(v.ui.value.groups.any { it.id == "g9" })
+        assertEquals("Ai refuzat invitația în „Vacanța”", v.ui.value.toast)
+    }
+
+    @Test
+    fun anInvitationThatCanNoLongerBeAnsweredSaysWhyAndDisappears() {
+        api.received = mutableListOf(received())
+        val v = signedIn()
+        val inv = v.ui.value.invites.single()
+        // It expired on the server while the card was on screen.
+        api.received.clear()
+        api.failNext = ApiException(409, "INVITATION_EXPIRED")
+        v.answerInvite(inv, accept = true)
+        assertEquals("Invitația a expirat. Cere una nouă.", v.ui.value.toast)
+        assertTrue(v.ui.value.invites.isEmpty())
+        assertFalse(v.ui.value.groups.any { it.id == "g9" })
     }
 
     @Test

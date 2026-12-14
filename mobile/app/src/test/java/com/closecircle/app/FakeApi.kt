@@ -154,6 +154,24 @@ class FakeApi : CloseCircleApi {
         return received.toList()
     }
 
+    override suspend fun acceptInvitation(invitationId: String) {
+        call("accept $invitationId")
+        val inv = answer(invitationId)
+        groups += GroupDto(inv.groupId, inv.groupName, 2, "MEMBER")
+    }
+
+    override suspend fun declineInvitation(invitationId: String) {
+        call("decline $invitationId")
+        answer(invitationId)
+    }
+
+    /** Like the backend: an answered invitation stops waiting, and one that is not waiting cannot be answered. */
+    private fun answer(invitationId: String): ReceivedInvitationDto {
+        val inv = received.firstOrNull { it.invitationId == invitationId } ?: throw ApiException(404, "INVITATION_NOT_FOUND")
+        received.remove(inv)
+        return inv
+    }
+
     override suspend fun zones(groupId: String): List<ZoneDto> {
         call("zones $groupId")
         failZones?.let { throw it }
