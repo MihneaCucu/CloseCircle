@@ -52,6 +52,10 @@ class AppRepository(private val api: CloseCircleApi) {
         api.invite(groupId, email)
     }
 
+    suspend fun answerInvite(invitationId: String, accept: Boolean) {
+        if (accept) api.acceptInvitation(invitationId) else api.declineInvitation(invitationId)
+    }
+
     suspend fun createGroup(name: String) {
         api.createGroup(name)
     }

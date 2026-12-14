@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
 
@@ -20,7 +21,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
-/** SCRUM-12 acceptance criteria, checked through the HTTP API against a real database. */
+/** SCRUM-12 and SCRUM-13 acceptance criteria, checked through the HTTP API against a real database. */
 class InvitationIntegrationTest extends PostgresIntegrationTest {
 
     // --- Criterion 1: a member (owner/admin) can send an invitation to another user ---
@@ -217,13 +218,195 @@ class InvitationIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    // --- SCRUM-13, criterion 1: accepting makes the invitee a member of the group ---
+
+    @Test
+    void acceptingJoinsTheGroupAsAMember() throws Exception {
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+        String email = uniqueEmail("Sam");
+        TestUser sam = registerUser("Sam", email);
+        // Invited with different letter case than the account email.
+        UUID invitationId = invitationId(invite(owner, groupId, email.toUpperCase()));
+
+        JsonNode membership = body(answer(sam, invitationId, "accept")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.groupId").value(groupId.toString()))
+                .andExpect(jsonPath("$.userId").value(sam.id().toString()))
+                .andExpect(jsonPath("$.role").value("MEMBER")));
+
+        // The group is now in Sam's list, with both members counted.
+        mvc.perform(get("/api/v1/groups").header("Authorization", sam.bearer()))
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].groupId").value(groupId.toString()))
+                .andExpect(jsonPath("$.items[0].myRole").value("MEMBER"))
+                .andExpect(jsonPath("$.items[0].memberCount").value(2));
+        // The owner sees it as ACCEPTED, and it no longer waits for Sam.
+        mvc.perform(get("/api/v1/groups/{groupId}/invitations", groupId).header("Authorization", owner.bearer()))
+                .andExpect(jsonPath("$.items[0].status").value("ACCEPTED"));
+        mvc.perform(get("/api/v1/invitations").header("Authorization", sam.bearer()))
+                .andExpect(jsonPath("$.items", hasSize(0)));
+
+        Instant acceptedAt = jdbc.queryForObject("SELECT accepted_at FROM invitations WHERE invitation_id = ?",
+                OffsetDateTime.class, invitationId).toInstant();
+        assertThat(acceptedAt).isEqualTo(Instant.parse(membership.get("joinedAt").asText()));
+        // Joining does not share Sam's location: there are no sharing settings until Sam turns sharing on.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM shares WHERE group_id = ? AND user_id = ?",
+                Long.class, groupId, sam.id())).isZero();
+    }
+
+    @Test
+    void acceptingWhenAlreadyAMemberIsAConflictAndChangesNothing() throws Exception {
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+        String email = uniqueEmail("Sam");
+        TestUser sam = registerUser("Sam", email);
+        UUID invitationId = invitationId(invite(owner, groupId, email));
+        addMember(groupId, sam, "ADMIN"); // joined some other way after being invited
+
+        answer(sam, invitationId, "accept")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ALREADY_MEMBER"));
+        assertThat(jdbc.queryForObject("SELECT status FROM invitations WHERE invitation_id = ?", String.class,
+                invitationId)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT member_role FROM group_members WHERE group_id = ? AND user_id = ?",
+                String.class, groupId, sam.id())).isEqualTo("ADMIN");
+    }
+
+    // --- SCRUM-13, criterion 2: declining closes the invitation and the invitee is not added ---
+
+    @Test
+    void decliningClosesTheInvitationWithoutJoining() throws Exception {
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+        String email = uniqueEmail("Sam");
+        TestUser sam = registerUser("Sam", email);
+        UUID invitationId = invitationId(invite(owner, groupId, email));
+
+        answer(sam, invitationId, "decline").andExpect(status().isNoContent());
+
+        mvc.perform(get("/api/v1/groups").header("Authorization", sam.bearer()))
+                .andExpect(jsonPath("$.items", hasSize(0)));
+        mvc.perform(get("/api/v1/groups/{groupId}/invitations", groupId).header("Authorization", owner.bearer()))
+                .andExpect(jsonPath("$.items[0].status").value("DECLINED"));
+        mvc.perform(get("/api/v1/invitations").header("Authorization", sam.bearer()))
+                .andExpect(jsonPath("$.items", hasSize(0)));
+        assertThat(jdbc.queryForObject("SELECT accepted_at FROM invitations WHERE invitation_id = ?",
+                OffsetDateTime.class, invitationId)).isNull();
+
+        // Declined is closed, not pending, so the group may invite Sam again.
+        invite(owner, groupId, email).andExpect(status().isCreated());
+    }
+
+    // --- SCRUM-13: who can answer, and when ---
+
+    @Test
+    void onlyTheInviteeCanAnswer() throws Exception {
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+        String email = uniqueEmail("Sam");
+        registerUser("Sam", email);
+        TestUser kim = registerUser("Kim");
+        UUID invitationId = invitationId(invite(owner, groupId, email));
+
+        // Someone else's invitation looks exactly like one that doesn't exist.
+        for (TestUser notInvited : new TestUser[] {kim, owner}) {
+            for (String action : new String[] {"accept", "decline"}) {
+                answer(notInvited, invitationId, action)
+                        .andExpect(status().isNotFound())
+                        .andExpect(jsonPath("$.code").value("INVITATION_NOT_FOUND"));
+            }
+        }
+        answer(kim, UUID.randomUUID(), "accept")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("INVITATION_NOT_FOUND"));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM invitations WHERE invitation_id = ?", String.class,
+                invitationId)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM group_members WHERE group_id = ?", Long.class,
+                groupId)).isEqualTo(1);
+    }
+
+    @Test
+    void anInvitationCanBeAnsweredOnlyOnce() throws Exception {
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+        String samEmail = uniqueEmail("Sam");
+        String kimEmail = uniqueEmail("Kim");
+        TestUser sam = registerUser("Sam", samEmail);
+        TestUser kim = registerUser("Kim", kimEmail);
+        UUID accepted = invitationId(invite(owner, groupId, samEmail));
+        UUID declined = invitationId(invite(owner, groupId, kimEmail));
+
+        answer(sam, accepted, "accept").andExpect(status().isOk());
+        answer(kim, declined, "decline").andExpect(status().isNoContent());
+
+        for (String action : new String[] {"accept", "decline"}) {
+            answer(sam, accepted, action)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVITATION_NOT_PENDING"));
+            answer(kim, declined, action)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVITATION_NOT_PENDING"));
+        }
+        mvc.perform(get("/api/v1/groups").header("Authorization", kim.bearer()))
+                .andExpect(jsonPath("$.items", hasSize(0)));
+    }
+
+    @Test
+    void expiredInvitationCannotBeAnswered() throws Exception {
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+        String email = uniqueEmail("Sam");
+        TestUser sam = registerUser("Sam", email);
+        UUID invitationId = invitationId(invite(owner, groupId, email));
+        jdbc.update("UPDATE invitations SET created_at = now() - interval '8 days', "
+                + "expires_at = now() - interval '1 day' WHERE invitation_id = ?", invitationId);
+
+        for (String action : new String[] {"accept", "decline"}) {
+            answer(sam, invitationId, action)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVITATION_EXPIRED"));
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM group_members WHERE group_id = ? AND user_id = ?",
+                Long.class, groupId, sam.id())).isZero();
+    }
+
+    @Test
+    void answeringNeedsATokenAndAValidId() throws Exception {
+        mvc.perform(post("/api/v1/invitations/{id}/accept", UUID.randomUUID())).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/invitations/{id}/decline", UUID.randomUUID())).andExpect(status().isUnauthorized());
+
+        TestUser sam = registerUser("Sam");
+        mvc.perform(post("/api/v1/invitations/not-a-uuid/accept").header("Authorization", sam.bearer()))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void databaseAcceptsDeclinedAsAStatus() throws Exception {
+        // Migration V7 must allow DECLINED; anything outside the list is still refused.
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+        UUID invitationId = invitationId(invite(owner, groupId, uniqueEmail("Sam")));
+
+        jdbc.update("UPDATE invitations SET status = 'DECLINED' WHERE invitation_id = ?", invitationId);
+        assertThatThrownBy(() -> jdbc.update("UPDATE invitations SET status = 'IGNORED' WHERE invitation_id = ?",
+                invitationId))
+                .hasMessageContaining("invitations_status_ck");
+    }
+
+    private ResultActions answer(TestUser user, UUID invitationId, String action) throws Exception {
+        return mvc.perform(post("/api/v1/invitations/{invitationId}/{action}", invitationId, action)
+                .header("Authorization", user.bearer()));
+    }
+
     private UUID createGroup(TestUser user, String name) throws Exception {
         JsonNode group = body(postJsonAs(user, "/api/v1/groups", Map.of("name", name))
                 .andExpect(status().isCreated()));
         return UUID.fromString(group.get("groupId").asText());
     }
 
-    /** There is no API for adding members yet (that's SCRUM-13), so tests insert the membership directly. */
+    /** Inserts the membership directly, so a test can pick the role (accepting an invitation always gives MEMBER). */
     private void addMember(UUID groupId, TestUser user, String role) {
         jdbc.update("INSERT INTO group_members (group_id, user_id, member_role) VALUES (?, ?, ?)",
                 groupId, user.id(), role);
