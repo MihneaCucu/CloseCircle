@@ -4,6 +4,8 @@ package com.closecircle.api.invitation;
 public enum InvitationStatus {
     PENDING,
     ACCEPTED,
+    /** The invitee said no (SCRUM-13, migration V7). */
+    DECLINED,
     REVOKED,
     EXPIRED
 }
