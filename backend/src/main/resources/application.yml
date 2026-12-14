@@ -36,6 +36,15 @@ closecircle:
     secret: ${JWT_SECRET:}
     # How long an access token stays valid; clients log in again after it expires.
     access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:1h}
+  invitations:
+    # How long an invitation can be answered (CF-02). Spring duration format: 72h, 30m, 90s.
+    lifetime: ${INVITATION_LIFETIME:72h}
+  simulator:
+    # The development simulator's control routes (/api/v1/admin/simulator/scenarios, docs/simulator.md).
+    # Off unless SIMULATOR_ENABLED=true; never enable it in production.
+    enabled: ${SIMULATOR_ENABLED:false}
+    # Only accounts with an email at this domain can take part in a scenario.
+    account-domain: ${SIMULATOR_ACCOUNT_DOMAIN:example.invalid}
 
 management:
   endpoints:

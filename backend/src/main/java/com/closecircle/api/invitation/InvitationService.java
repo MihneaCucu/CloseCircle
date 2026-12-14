@@ -18,6 +18,7 @@ import com.closecircle.api.pagination.PageResponse;
 import com.closecircle.api.user.User;
 import com.closecircle.api.user.UserNotFoundException;
 import com.closecircle.api.user.UserRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,20 +28,26 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class InvitationService {
-    /** How long an invitation can be answered. Matches the contract's example (created + 7 days). */
-    static final Duration LIFETIME = Duration.ofDays(7);
-
     private final InvitationRepository invitations;
     private final UserRepository users;
     private final GroupAccess access;
     private final JdbcTemplate jdbc;
+    /**
+     * How long an invitation can be answered: {@code closecircle.invitations.lifetime} ({@code INVITATION_LIFETIME}),
+     * 72 hours by default as CF-02 requires. Shorter values let the simulator check expiry (SE-07) locally.
+     */
+    private final Duration lifetime;
 
     public InvitationService(InvitationRepository invitations, UserRepository users, GroupAccess access,
-            JdbcTemplate jdbc) {
+            JdbcTemplate jdbc, @Value("${closecircle.invitations.lifetime:72h}") Duration lifetime) {
+        if (lifetime == null || lifetime.isNegative() || lifetime.isZero()) {
+            throw new IllegalArgumentException("closecircle.invitations.lifetime must be a positive duration");
+        }
         this.invitations = invitations;
         this.users = users;
         this.access = access;
         this.jdbc = jdbc;
+        this.lifetime = lifetime;
     }
 
     /** An owner or admin invites someone by email. The invitation stays PENDING until it is answered or expires. */
@@ -61,7 +68,7 @@ public class InvitationService {
                 """, groupId, email, utc(now));
 
         var invitation = new Invitation(groupId, inviterId, email, InvitationTokens.hash(InvitationTokens.newToken()),
-                now, now.plus(LIFETIME));
+                now, now.plus(lifetime));
         try {
             invitations.saveAndFlush(invitation);
         } catch (DataIntegrityViolationException e) {

@@ -38,10 +38,10 @@ class InvitationIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.email").value(email))
                 .andExpect(jsonPath("$.token").doesNotExist()));
 
-        // Lasts 7 days.
+        // Lasts 72 hours by default (CF-02); InvitationLifetimeTest covers a configured lifetime.
         Instant created = Instant.parse(invitation.get("createdAt").asText());
         Instant expires = Instant.parse(invitation.get("expiresAt").asText());
-        assertThat(Duration.between(created, expires)).isEqualTo(Duration.ofDays(7));
+        assertThat(Duration.between(created, expires)).isEqualTo(Duration.ofHours(72));
 
         // Only a SHA-256 hash of the token is stored.
         String hash = jdbc.queryForObject("SELECT token_hash FROM invitations WHERE invitation_id = ?",
