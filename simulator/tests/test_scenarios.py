@@ -103,6 +103,33 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(2, len(late))
         self.assertEqual(Share(0), steps[-1])
 
+    def test_every_selected_member_plays_the_scenario_from_another_side(self):
+        for name in scenarios.SCENARIOS:
+            if name == "WALK":
+                continue
+            with self.subTest(name):
+                alone, together = plan(name, offline_s=120), plan(name, members=3, offline_s=120)
+                movers = {s.member for s in together.steps if hasattr(s, "member")}
+                self.assertEqual({0, 1, 2}, movers)
+                self.assertEqual(alone.duration_s(), together.duration_s())
+                self.assertEqual([s for s in alone.steps if isinstance(s, (Wait, Mark))],
+                                 [s for s in together.steps if isinstance(s, (Wait, Mark))])
+                for m in range(3):  # each member does what one member alone would do
+                    own = [s for s in together.steps if getattr(s, "member", m) == m]
+                    self.assertEqual([type(s) for s in alone.steps], [type(s) for s in own])
+
+    def test_members_cross_the_border_together_in_different_places(self):
+        steps = plan("ZONE_CROSSING", members=2).steps
+        first, second = ([s.point for s in steps if isinstance(s, Upload) and s.member == m] for m in (0, 1))
+        side = lambda points: "".join("I" if distance(p) <= ZONE.radius_m else "O" for p in points)
+        self.assertEqual(side(first), side(second))
+        self.assertGreater(geo.distance_m(first[0].latitude, first[0].longitude,
+                                          second[0].latitude, second[0].longitude), 100)
+
+    def test_one_member_gets_the_plan_it_always_had(self):
+        self.assertEqual(plan("CONNECTION_LOSS", offline_s=120), plan("CONNECTION_LOSS", members=1, offline_s=120))
+        self.assertNotIn("Every selected member", plan("REVOCATION").expected)
+
     def test_bad_arguments_are_refused(self):
         with self.assertRaises(ValueError):
             plan("TELEPORT")

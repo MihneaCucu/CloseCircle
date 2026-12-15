@@ -57,7 +57,7 @@ It has two parts:
    python simulator/sim.py stop <scenarioId>
    ```
 
-   A stopped scenario halts within about 5 seconds.
+   A stopped scenario halts within about 5 seconds, also while `CONNECTION_LOSS` is sending its stored points after reconnecting. The points it did not send are dropped and counted in the run report (`unsentPoints`).
 
 5. Watch it in the app: sign in on the emulator as the owner whose email and password are in `simulator/.state/current.json`.
 
@@ -68,6 +68,8 @@ Options for `start` and `watch`: `--seed` repeats a run exactly, `--interval` se
 ## Scenarios
 
 The backend accepts points recorded only after sharing was switched on and not in the future, so every point is recorded at the moment it is sent. The only way to send an older point is the one a real phone has: keep it while offline and send it later. The zone rule needs 2 consecutive points on a new side, and the first confirmation only sets a baseline, so every scenario begins with 2 points well outside the zone (mark `baseline-done`). Notifications go to the other members of the group, including the owner.
+
+Every selected member plays the scenario (`--members`, or the members chosen in the admin dashboard). Each comes from another side of the zone and does each step at the same moment as the others, so with 2 members `ZONE_CROSSING` gives 2 entries and 2 exits. Without `--members`, `start` moves 1 member, except `WALK`, which moves all of them.
 
 | Scenario | What the member does | Expected result | Requirements |
 | --- | --- | --- | --- |

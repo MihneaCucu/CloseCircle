@@ -61,7 +61,8 @@ def parser():
     s.add_argument("scenario", choices=scenarios.SCENARIOS)
     _play_options(s)
     s.add_argument("--members", type=int, default=None,
-                   help="how many synthetic members move (default: all for WALK, 1 otherwise)")
+                   help="how many synthetic members play the scenario, each from another side of the zone "
+                        "(default: all for WALK, 1 otherwise)")
     s.set_defaults(command=start)
 
     s = sub.add_parser("watch", help="wait for scenarios started through the API (e.g. by an admin) and play them")

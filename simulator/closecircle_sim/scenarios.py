@@ -8,7 +8,7 @@ way to send an old point is the one a real phone has: keep it while offline (Rec
 The zone rule on the backend (ZonePresence) needs 2 consecutive points on a new side to confirm a change, and the
 first confirmation only sets the baseline. So every scenario starts with 2 points well outside the zone.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import geo
 
@@ -105,13 +105,35 @@ def build(scenario, zone, members, rng, interval_s=15, offline_s=1800, walk_s=12
         raise ValueError("a scenario needs at least one member")
     if interval_s <= 0 or offline_s <= 0 or walk_s <= 0:
         raise ValueError("interval, offline time and walk time must be positive")
-    bearing = rng.uniform(0, 360)  # which side of the zone the member comes from
     builder = _BUILDERS[scenario]
     if scenario == "WALK":
         return builder(zone, members, rng, interval_s, walk_s)
-    if scenario == "CONNECTION_LOSS":
-        return builder(zone, bearing, interval_s, offline_s)
-    return builder(zone, bearing, interval_s)
+    first = rng.uniform(0, 360)  # which side of the zone the first member comes from
+    # Every selected member plays the scenario, each from another side of the zone, spread evenly around it.
+    plans = []
+    for m in range(members):
+        bearing = (first + 360 * m / members) % 360
+        if scenario == "CONNECTION_LOSS":
+            plans.append(builder(zone, bearing, interval_s, offline_s))
+        else:
+            plans.append(builder(zone, bearing, interval_s))
+    return _together(plans)
+
+
+def _together(plans):
+    """Merges one-member plans (member 0 each, same steps apart from positions) into one plan where member m follows
+    plans[m]: everyone does each step at the same moment, and the waits and marks are shared."""
+    if len(plans) == 1:
+        return plans[0]
+    merged = Plan(plans[0].scenario, plans[0].expected + " Every selected member does this at the same time.")
+    if len({tuple(type(step) for step in p.steps) for p in plans}) != 1:
+        raise ValueError(f"{plans[0].scenario}: the members' plans do not have the same steps")
+    for steps in zip(*(p.steps for p in plans)):
+        if isinstance(steps[0], (Wait, Mark)):
+            merged.steps.append(steps[0])
+        else:
+            merged.steps += [replace(step, member=m) for m, step in enumerate(steps)]
+    return merged
 
 
 def _baseline(zone, bearing, interval_s, member=0):
