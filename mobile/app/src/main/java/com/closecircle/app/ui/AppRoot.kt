@@ -25,7 +25,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +40,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.closecircle.app.LocationSharingService
 import com.closecircle.app.ui.screens.AlertsScreen
 import com.closecircle.app.ui.screens.LoginScreen
 import com.closecircle.app.ui.screens.MapScreen
@@ -56,7 +60,11 @@ fun AppRoot(vm: AppViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     when (ui.auth) {
         Auth.Checking -> Box(Modifier.fillMaxSize())
-        is Auth.SignedOut -> LoginScreen(ui.auth, vm)
+        is Auth.SignedOut -> {
+            val context = LocalContext.current
+            LaunchedEffect(Unit) { LocationSharingService.stop(context) }
+            LoginScreen(ui.auth, vm)
+        }
         Auth.SignedIn -> Main(ui, vm)
     }
 }
@@ -69,7 +77,7 @@ private fun Main(ui: UiState, vm: AppViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val c = Cc.colors
 
-    AskForNotifications()
+    if (ui.loaded) ShareLocationWhileOn(ui.groups.any { it.on })
 
     LaunchedEffect(ui.toast) {
         ui.toast?.let {
@@ -136,15 +144,33 @@ private fun Main(ui: UiState, vm: AppViewModel) {
     }
 }
 
-/** Android 13+ asks before an app may show notifications. Asked once after sign-in; a "no" is respected. */
+/**
+ * Asks for the notification permission once, and for location only when sharing is on (both in one dialog
+ * request, because Android drops a second request made while one is open). Runs the sharing service meanwhile.
+ */
 @Composable
-private fun AskForNotifications() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+private fun ShareLocationWhileOn(sharing: Boolean) {
     val context = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(Unit) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (sharing && LocationSharingService.hasLocationPermission(context)) LocationSharingService.start(context)
+    }
+    var askedNotifications by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(sharing) {
+        val missing = mutableListOf<String>()
+        if (!askedNotifications && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            missing += Manifest.permission.POST_NOTIFICATIONS
         }
+        askedNotifications = true
+        if (!sharing) {
+            LocationSharingService.stop(context)
+        } else if (LocationSharingService.hasLocationPermission(context)) {
+            LocationSharingService.start(context)
+        } else {
+            missing += Manifest.permission.ACCESS_FINE_LOCATION
+            missing += Manifest.permission.ACCESS_COARSE_LOCATION
+        }
+        if (missing.isNotEmpty()) launcher.launch(missing.toTypedArray())
     }
 }

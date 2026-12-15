@@ -11,6 +11,7 @@ import com.closecircle.app.data.api.CreateZoneRequest
 import com.closecircle.app.data.api.GroupDto
 import com.closecircle.app.data.api.InvitationDto
 import com.closecircle.app.data.api.LatestLocationDto
+import com.closecircle.app.data.api.LocationDto
 import com.closecircle.app.data.api.MemberDto
 import com.closecircle.app.data.api.NotificationDto
 import com.closecircle.app.data.api.ReceivedInvitationDto
@@ -70,6 +71,17 @@ class FakeApi : CloseCircleApi {
     }
 
     private fun auth(email: String, name: String) = AuthResponse("token-$email", "2026-11-16T22:00:00Z", UserDto("u1", email, name))
+
+    val uploads = mutableListOf<Pair<String, LocationDto>>()
+
+    /** The group whose upload is refused, as when its sharing was just switched off. */
+    var refuseUpload: String? = null
+
+    override suspend fun uploadLocation(groupId: String, location: LocationDto) {
+        call("upload $groupId")
+        if (groupId == refuseUpload) throw ApiException(403, "LOCATION_SHARING_DISABLED")
+        uploads += groupId to location
+    }
 
     override suspend fun register(email: String, password: String, displayName: String): AuthResponse {
         call("register $email")

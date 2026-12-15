@@ -31,6 +31,9 @@ interface CloseCircleApi {
     /** Other members the caller may see in this group; members who do not share are not listed. */
     suspend fun latestLocations(groupId: String): List<LatestLocationDto>
 
+    /** Stores the caller's position; refused unless they currently share with the group. */
+    suspend fun uploadLocation(groupId: String, location: LocationDto)
+
     /** Owner or admin only. Throws ApiException with code ALREADY_MEMBER or INVITATION_ALREADY_PENDING on a conflict. */
     suspend fun invite(groupId: String, email: String): InvitationDto
 
@@ -110,6 +113,9 @@ class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
 
     override suspend fun latestLocations(groupId: String): List<LatestLocationDto> =
         client.send("GET", "/api/v1/groups/$groupId/locations/latest?limit=100") { json.decodeFromString<Page<LatestLocationDto>>(it).items }
+
+    override suspend fun uploadLocation(groupId: String, location: LocationDto) =
+        client.send("POST", "/api/v1/groups/$groupId/locations", json.encodeToString(location)) { }
 
     override suspend fun invite(groupId: String, email: String): InvitationDto =
         client.send("POST", "/api/v1/groups/$groupId/invitations", json.encodeToString(InviteRequest(email))) { json.decodeFromString<InvitationDto>(it) }

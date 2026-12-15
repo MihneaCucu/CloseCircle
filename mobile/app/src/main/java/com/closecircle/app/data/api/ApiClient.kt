@@ -1,6 +1,7 @@
 package com.closecircle.app.data.api
 
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -18,7 +19,11 @@ class ApiException(val status: Int, val code: String?, message: String? = null) 
 class ApiClient(
     baseUrl: String,
     private val token: () -> String?,
-    private val http: OkHttpClient = OkHttpClient(),
+    // The free hosted server sleeps when idle and needs about a minute to wake up.
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .build(),
 ) {
     val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val base = baseUrl.trimEnd('/')
