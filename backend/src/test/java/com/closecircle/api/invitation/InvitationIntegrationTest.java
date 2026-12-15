@@ -48,7 +48,7 @@ class InvitationIntegrationTest extends PostgresIntegrationTest {
         UUID groupId = createGroup(owner, "Family");
         String email = uniqueEmail("Sam");
         TestUser sam = registerUser("Sam", email);
-        invite(owner, groupId, email).andExpect(status().isCreated());
+        JsonNode created = body(invite(owner, groupId, email).andExpect(status().isCreated()));
 
         var sent = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mailSender, timeout(5000)).send(sent.capture());
@@ -57,7 +57,9 @@ class InvitationIntegrationTest extends PostgresIntegrationTest {
         Matcher m = Pattern.compile("[A-Z2-9]{5}-[A-Z2-9]{5}").matcher(text);
         assertThat(m.find()).isTrue();
         String code = m.group();
-        assertThat(text).contains("/invite?code=" + code);
+        String deadline = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")
+                .withZone(java.time.ZoneOffset.UTC).format(Instant.parse(created.get("expiresAt").asText()));
+        assertThat(text).contains("/invite?code=" + code, deadline + " UTC");
 
         // The code is not stored: only its hash is.
         assertThat(jdbc.queryForObject("SELECT count(*) FROM invitations WHERE token_hash = ?", Long.class, code))

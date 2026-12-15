@@ -55,9 +55,8 @@ class ZoneNotificationIntegrationTest extends PostgresIntegrationTest {
         verify(fcm, timeout(5000)).send(sent.capture());
         assertThat(sent.getAllValues()).hasSize(1);
         assertThat(sent.getValue()).extracting("token").isEqualTo(OWNER_TOKEN);
-        assertThat(sent.getValue()).extracting("data").asString()
-                .contains(notificationsOf(owner).get(0).get("notificationId").asText())
-                .contains("Ana a ajuns la Acasă");
+        assertThat(sent.getValue()).extracting("data").isEqualTo(java.util.Map.of(
+                "notificationId", notificationsOf(owner).get(0).get("notificationId").asText()));
     }
 
     @Test

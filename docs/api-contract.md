@@ -442,7 +442,7 @@ Precise coordinates, location payloads, authorization headers, and invitation to
 **Push (FCM, phase 2):**
 
 - `POST /devices` with `{"fcmToken": "..."}` (20 to 4096 characters) registers the caller's device: `204`, idempotent. A token already registered to another account moves to the caller. `POST /devices/unregister` with the same body removes the caller's own registration (on logout): `204`, idempotent. The token is never returned or logged.
-- After a zone notification is committed, the server sends one FCM **data** message (high priority) to every device of each recipient: `notificationId`, `title` (the same sentence the Alerte row shows) and `eventAt` (epoch milliseconds). No coordinates. The app shows it with the notification ID as tag, so the poll and the push never show the same event twice. A token FCM reports as unregistered is deleted.
+- After commit the server sends a high-priority FCM data message containing only `notificationId`. The app fetches the signed-in account’s notifications and shows the matching unread alert only if the session is still current. Push and polling use the same notification tag. An unregistered FCM token is deleted.
 - Push is off (nothing sent, no error) unless the server has `FIREBASE_SERVICE_ACCOUNT_JSON`. It is best effort: clients keep polling `GET /notifications` as the fallback.
 
 **Implemented in SCRUM-25 (T-16), delayed notifications:**

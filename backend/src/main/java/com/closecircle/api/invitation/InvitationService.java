@@ -76,7 +76,7 @@ public class InvitationService {
         // Async and best effort: a mail problem never fails the invitation, which is also shown in the app.
         mailer.send(email, users.findById(inviterId).map(User::getDisplayName).orElse("Cineva"),
                 jdbc.queryForObject("SELECT name FROM groups WHERE group_id = ?", String.class, groupId),
-                InvitationTokens.display(code));
+                InvitationTokens.display(code), invitation.getExpiresAt());
         return new InvitationResponse(invitation.getId(), groupId, email, InvitationStatus.PENDING,
                 invitation.getCreatedAt(), invitation.getExpiresAt());
     }

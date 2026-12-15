@@ -98,13 +98,11 @@ public class NotificationService {
         if (inserted.isEmpty()) {
             return;
         }
-        // Same sentence the app builds for the Alerte row.
-        String sentence = displayName + (type == NotificationType.ZONE_ENTRY ? " a ajuns la " : " a plecat de la ") + zoneName;
         // After commit, so the push never announces a notification that was rolled back.
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                push.send(inserted, sentence, at.toEpochMilli());
+                push.send(inserted);
             }
         });
     }

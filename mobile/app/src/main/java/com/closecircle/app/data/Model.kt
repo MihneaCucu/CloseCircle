@@ -1,7 +1,5 @@
 package com.closecircle.app.data
 
-import com.closecircle.app.domain.clockText
-
 enum class DurId(val minutes: Int?) {
     H1(60), H4(240), H8(480), ALWAYS(null), CUSTOM(null)
 }
@@ -92,13 +90,14 @@ fun interface AlertNotifier {
     fun show(alerts: List<AlertItem>)
 }
 
-/**
- * The alert a push message stands for (data keys: notificationId, title, eventAt in epoch milliseconds), or null when
- * it is not one of ours. Same ID as the polled alert, so the system notification is shown once either way.
- */
-fun alertFromPush(data: Map<String, String>): AlertItem? {
+/** Resolve an opaque FCM hint only against the current account's authenticated inbox. */
+suspend fun alertFromPush(
+    data: Map<String, String>,
+    token: suspend () -> String?,
+    inbox: suspend (String) -> List<AlertItem>,
+): AlertItem? {
     val id = data["notificationId"]?.takeIf { it.isNotBlank() } ?: return null
-    val title = data["title"]?.takeIf { it.isNotBlank() } ?: return null
-    val at = data["eventAt"]?.toLongOrNull() ?: System.currentTimeMillis()
-    return AlertItem(id, AlertKind.ARRIVE, who = title, verb = "", what = "", tail = "", meta = clockText(at), delayMin = 0, at = at, unread = true)
+    val current = token() ?: return null
+    val alert = inbox(current).firstOrNull { it.id == id && it.unread } ?: return null
+    return if (token() == current) alert else null
 }

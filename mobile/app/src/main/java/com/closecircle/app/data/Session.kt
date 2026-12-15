@@ -29,6 +29,9 @@ class Session(private val store: TokenStore) {
     var token: String? = null
         private set
 
+    /** Cold-start notification handlers must not replace the UI session with a stale snapshot. */
+    suspend fun persistedToken(): String? = store.read()
+
     suspend fun load() {
         token = store.read()
     }

@@ -1,27 +1,35 @@
 package com.closecircle.app
 
+import com.closecircle.app.data.AlertItem
+import com.closecircle.app.data.AlertKind
 import com.closecircle.app.data.alertFromPush
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PushTest {
+    private val hint = mapOf("notificationId" to "n1")
+    private val alert = AlertItem("n1", AlertKind.LEAVE, "Ana", " a plecat de la ", "Acasă", "", "", 0, unread = true)
+
     @Test
-    fun aPushBecomesTheSameAlertAsThePolledOne() {
-        val a = alertFromPush(mapOf("notificationId" to "n1", "title" to "Ana a ajuns la Acasă", "eventAt" to "1800000000000"))!!
-        assertEquals("n1", a.id) // the notification tag: poll and push never show the event twice
-        assertEquals("Ana a ajuns la Acasă", a.sentence)
-        assertEquals(1_800_000_000_000L, a.at)
-        assertTrue(a.unread)
+    fun onlyTheCurrentAccountsUnreadAlertIsShown() = runTest {
+        assertEquals(alert, alertFromPush(hint, { "a" }) { listOf(alert) })
+        assertNull(alertFromPush(hint, { "b" }) { listOf(alert.copy(id = "n2")) })
+        assertNull(alertFromPush(hint, { "a" }) { listOf(alert.copy(unread = false)) })
     }
 
     @Test
-    fun messagesThatAreNotOursAreIgnored() {
-        assertNull(alertFromPush(emptyMap()))
-        assertNull(alertFromPush(mapOf("notificationId" to "n1")))
-        assertNull(alertFromPush(mapOf("title" to "x", "notificationId" to " ")))
-        // A missing or broken time falls back to now instead of dropping the alert.
-        assertTrue(alertFromPush(mapOf("notificationId" to "n1", "title" to "x", "eventAt" to "soon"))!!.at > 0)
+    fun missingSessionOrIdSkipsTheLookup() = runTest {
+        assertNull(alertFromPush(hint, { null }) { error("signed out") })
+        assertNull(alertFromPush(emptyMap(), { "a" }) { error("missing id") })
+        assertNull(alertFromPush(mapOf("notificationId" to " "), { "a" }) { error("blank id") })
+    }
+
+    @Test
+    fun aSessionChangeWhileFetchingDiscardsTheAlert() = runTest {
+        var current: String? = "a"
+        assertNull(alertFromPush(hint, { current }) { current = "b"; listOf(alert) })
+        assertNull(alertFromPush(hint, { current }) { current = null; listOf(alert) })
     }
 }

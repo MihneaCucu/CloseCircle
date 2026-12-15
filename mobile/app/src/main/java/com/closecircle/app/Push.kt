@@ -1,7 +1,13 @@
 package com.closecircle.app
 
 import android.content.Context
+import com.closecircle.app.data.AppRepository
 import com.closecircle.app.data.alertFromPush
+import com.closecircle.app.data.api.ApiClient
+import com.closecircle.app.data.api.HttpCloseCircleApi
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -28,9 +34,20 @@ suspend fun fcmToken(context: Context): String? {
 class CloseCircleMessagingService : FirebaseMessagingService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val http = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build()
+
     override fun onMessageReceived(message: RemoteMessage) {
-        val alert = alertFromPush(message.data) ?: return
-        (application as CloseCircleApp).notifier.show(listOf(alert))
+        val app = application as CloseCircleApp
+        // FCM invokes this callback on a worker thread. Bound the fetch and fall back to polling on failure.
+        val alert = runCatching {
+            runBlocking {
+                alertFromPush(message.data, app.session::persistedToken) { token ->
+                    val api = HttpCloseCircleApi(ApiClient(BuildConfig.API_BASE_URL, { token }, http))
+                    AppRepository(api).alerts(emptyMap())
+                }
+            }
+        }.getOrNull() ?: return
+        app.notifier.show(listOf(alert))
     }
 
     /** FCM rotated the token: tell the server, but only for a signed-in user (the next sign-in registers otherwise). */

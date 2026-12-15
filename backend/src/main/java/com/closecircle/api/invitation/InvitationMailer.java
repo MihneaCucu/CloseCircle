@@ -1,5 +1,9 @@
 package com.closecircle.api.invitation;
 
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -31,7 +35,7 @@ public class InvitationMailer {
     }
 
     @Async
-    public void send(String to, String inviterName, String groupName, String displayCode) {
+    public void send(String to, String inviterName, String groupName, String displayCode, Instant expiresAt) {
         JavaMailSender mail = sender.getIfAvailable();
         if (mail == null || from.isBlank()) {
             return;
@@ -40,7 +44,7 @@ public class InvitationMailer {
         message.setFrom(from);
         message.setTo(to);
         message.setSubject(inviterName + " te invită în grupul " + groupName + " pe CloseCircle");
-        message.setText(body(inviterName, groupName, displayCode));
+        message.setText(body(inviterName, groupName, displayCode, expiresAt));
         try {
             mail.send(message);
         } catch (RuntimeException e) {
@@ -48,11 +52,12 @@ public class InvitationMailer {
         }
     }
 
-    String body(String inviterName, String groupName, String displayCode) {
+    String body(String inviterName, String groupName, String displayCode, Instant expiresAt) {
+        String deadline = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss").withZone(ZoneOffset.UTC).format(expiresAt);
         return inviterName + " te-a invitat în grupul \"" + groupName + "\" pe CloseCircle.\n\n"
                 + "Deschide invitația în aplicație:\n" + baseUrl + "/invite?code=" + displayCode + "\n\n"
                 + "Sau introdu codul în aplicație (Alerte > Am un cod): " + displayCode + "\n\n"
                 + "Folosește aceeași adresă de email cu care ești înregistrat în CloseCircle. "
-                + "Invitația expiră în 7 zile.\n";
+                + "Invitația expiră la " + deadline + " UTC.\n";
     }
 }

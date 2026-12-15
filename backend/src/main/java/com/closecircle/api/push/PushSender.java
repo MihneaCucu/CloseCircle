@@ -33,7 +33,7 @@ public class PushSender {
      *                        push so the app shows the same notification once, whether the poll or the push is first.
      */
     @Async
-    public void send(Map<UUID, UUID> notificationIds, String title, long eventAtMillis) {
+    public void send(Map<UUID, UUID> notificationIds) {
         FirebaseMessaging messaging = fcm.getIfAvailable();
         if (messaging == null || notificationIds.isEmpty()) {
             return;
@@ -48,8 +48,6 @@ public class PushSender {
                 messaging.send(Message.builder().setToken(token)
                         .setAndroidConfig(AndroidConfig.builder().setPriority(AndroidConfig.Priority.HIGH).build())
                         .putData("notificationId", notificationId.toString())
-                        .putData("title", title)
-                        .putData("eventAt", Long.toString(eventAtMillis))
                         .build());
             } catch (FirebaseMessagingException e) {
                 if (e.getMessagingErrorCode() == MessagingErrorCode.UNREGISTERED) {
