@@ -41,9 +41,9 @@ class InvitationLifetimeTest extends PostgresIntegrationTest {
 
     @Test
     void aLifetimeThatIsNotPositiveIsRefusedAtStartup() {
-        assertThatThrownBy(() -> new InvitationService(null, null, null, null, Duration.ZERO))
+        assertThatThrownBy(() -> new InvitationService(null, null, null, null, null, Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new InvitationService(null, null, null, null, Duration.ofMinutes(-5)))
+        assertThatThrownBy(() -> new InvitationService(null, null, null, null, null, Duration.ofMinutes(-5)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

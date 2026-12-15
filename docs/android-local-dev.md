@@ -88,3 +88,12 @@ cd mobile
 ```
 
 `coverageVerification` fails below 80% line coverage on `data`, `domain` and the view model. The Compose screens are not part of that number: they are checked by running the app. The HTML report is in `app/build/reports/jacoco/coverageReport/html`. CI runs the same tasks in `.github/workflows/android.yml`.
+
+## Smaller emulator window
+
+The window of the `Pixel_10_Pro` AVD is as tall as the screen. Its saved size is `window.scale` in `~/.android/avd/Pixel_10_Pro.avd/emulator-user.ini`: `0.35` gives about 450 x 1000 px, `-1` fits the screen. For one run only: `emulator -avd Pixel_10_Pro -scale 0.35`. The Android Studio emulator window can also be resized by dragging a corner.
+
+## Push and invitation codes
+
+Push needs a Firebase project: add the Android app `com.closecircle.app` and save its `google-services.json` as `mobile/app/google-services.json` (git-ignored). Without the file the app builds and runs and push is off. On Android 13+ the notification permission is asked at sign-in. Invitation emails open `closecircle://invite?code=...`; the code can also be typed in the "Am un cod de invitație" field on the Alerte tab. To test the link on the emulator: `adb shell am start -a android.intent.action.VIEW -d "closecircle://invite?code=K7M2Q-9XH4T"`.
+

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val POLL_MS = 30_000L
+private const val INVITE_CODE_MAX = 32
 private const val MAX_CUSTOM_MIN = 7 * 24 * 60 // the backend accepts 1 minute to 7 days
 const val MIN_CUSTOM_MIN = 5
 const val MIN_PASSWORD_CHARS = 12 // backend rule, checked here to save a round trip
@@ -59,6 +60,8 @@ data class UiState(
     val alerts: List<AlertItem> = emptyList(),
     /** Set when the user tapped a system notification: the app should open the Alerte tab. */
     val openAlerts: Boolean = false,
+    /** A code from an invitation email (typed, or opened from its link), waiting in the "Am un cod" field. */
+    val inviteCode: String = "",
     /** Zones of the selected group, from the backend. */
     val zones: List<Zone> = emptyList(),
     /** Which arrivals/departures the user wants to hear about ("zoneId-memberId-in|out"). Kept on the phone for now. */
@@ -82,6 +85,8 @@ class AppViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
     pollMs: Long? = POLL_MS,
     private val notifier: AlertNotifier = AlertNotifier { },
+    /** This phone's FCM token, or null when push is not set up (no Firebase config, or no Google services). */
+    private val pushToken: suspend () -> String? = { null },
 ) : ViewModel() {
     private val _ui = MutableStateFlow(UiState(now = clock()))
 
@@ -96,6 +101,7 @@ class AppViewModel(
             session.load()
             if (session.token != null) {
                 _ui.update { it.copy(auth = Auth.SignedIn) }
+                registerPush()
                 refreshNow()
             } else {
                 _ui.update { it.copy(auth = Auth.SignedOut()) }
@@ -132,6 +138,7 @@ class AppViewModel(
             try {
                 session.signIn(call().accessToken)
                 _ui.update { it.copy(auth = Auth.SignedIn) }
+                registerPush()
                 refreshNow()
             } catch (e: ApiException) {
                 failAuth(authMessage(e))
@@ -141,10 +148,27 @@ class AppViewModel(
 
     fun signOut(message: String? = null) {
         viewModelScope.launch {
+            // While the token is still valid, so the server stops pushing this account's alerts to this phone.
+            unregisterPush()
             session.signOut()
             _ui.update { UiState(auth = Auth.SignedOut(error = message), elder = it.elder, now = clock()) }
             seenAlerts.clear()
             alertsLoaded = false
+        }
+    }
+
+    /** Best effort: push is only a faster path, the poll below still brings every alert. */
+    private suspend fun registerPush() {
+        try {
+            pushToken()?.let { api.registerDevice(it) }
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun unregisterPush() {
+        try {
+            pushToken()?.let { api.unregisterDevice(it) }
+        } catch (_: Exception) {
         }
     }
 
@@ -207,6 +231,29 @@ class AppViewModel(
     fun openAlerts() = _ui.update { it.copy(openAlerts = true) }
 
     fun alertsOpened() = _ui.update { it.copy(openAlerts = false) }
+
+    /** The link in an invitation email was opened: show the Alerte tab with the code filled in. */
+    fun openInvite(code: String) = _ui.update { it.copy(openAlerts = true, inviteCode = code) }
+
+    fun setInviteCode(code: String) = _ui.update { it.copy(inviteCode = code.take(INVITE_CODE_MAX)) }
+
+    /** Joins with the code from the email. Any account can type it, but only the invited one gets in. */
+    fun redeemInvite() {
+        val code = _ui.value.inviteCode.trim()
+        if (code.isEmpty()) return toast("Introdu codul din email.")
+        viewModelScope.launch {
+            try {
+                repo.redeemInvite(code)
+                _ui.update { it.copy(inviteCode = "") }
+                refreshNow()
+                toast("Te-ai alăturat grupului")
+            } catch (e: ApiException) {
+                // A wrong code, or one sent to another email address, is the same "not found" for the user.
+                if (e.code == "INVITATION_NOT_FOUND") toast("Cod greșit sau trimis către alt email.")
+                else if (e.code == "ALREADY_MEMBER") toast("Ești deja membru al grupului.") else handle(e)
+            }
+        }
+    }
 
     /** Separate as well, so a server without zone routes still shows groups, members and invitations. */
     private suspend fun refreshZones() {
@@ -413,7 +460,7 @@ class AppViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as CloseCircleApp
-                AppViewModel(app.api, app.repository, app.session, app.prefs, notifier = app.notifier)
+                AppViewModel(app.api, app.repository, app.session, app.prefs, notifier = app.notifier, pushToken = app.pushToken)
             }
         }
     }

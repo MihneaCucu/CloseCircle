@@ -57,6 +57,12 @@ public class InvitationController {
         return invitationService.accept(invitationId, currentUserId(jwt));
     }
 
+    /** The invitee joins with the code from the email (typed in the app, or opened from the link). */
+    @PostMapping("/invitations/redeem")
+    public MembershipResponse redeem(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody RedeemInvitationRequest request) {
+        return invitationService.redeem(request.code(), currentUserId(jwt));
+    }
+
     /** The invitee declines; they are not added to the group. */
     @PostMapping("/invitations/{invitationId}/decline")
     @ResponseStatus(HttpStatus.NO_CONTENT)

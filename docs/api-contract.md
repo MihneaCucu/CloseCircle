@@ -98,6 +98,10 @@ All other current backend routes require a valid Bearer JWT. The business routes
 | `GET /invitations` | User JWT | User | `limit`, `cursor` | `200 Page<ReceivedInvitation>` |
 | `POST /invitations/{invitationId}/accept` | Invitee | User | UUID `invitationId` | `200 Membership` |
 | `POST /invitations/{invitationId}/decline` | Invitee | User | UUID `invitationId` | `204` |
+| `POST /invitations/redeem` | Invitee (code from the email) | User | `RedeemInvitationRequest` | `200 Membership` |
+| `GET /invite?code=` (not under `/api/v1`) | Public | — | `code` | `302` to `closecircle://invite?code=…` |
+| `POST /devices` | User JWT | User | `DeviceTokenRequest` | `204` |
+| `POST /devices/unregister` | User JWT | User | `DeviceTokenRequest` | `204` |
 | `PUT /groups/{groupId}/me/sharing` | Group member | User | UUID `groupId`; `UpdateSharingRequest` | `200 SharingPreferences` |
 | `DELETE /groups/{groupId}/me/sharing` | Group member | User | UUID `groupId` | `200 SharingPreferences` |
 | `GET /users/me/sharing` | User JWT | User | None | `200 SharedGroups` |
@@ -255,7 +259,7 @@ Create request and response:
 }
 ```
 
-The raw invitation token must be delivered out-of-band through the team-approved invitation channel. It is never included in a list response, URL query, or logs; PostgreSQL stores only its hash. The response to `POST /groups/{groupId}/invitations` includes the token only if the team explicitly selects a client-generated invitation-link flow; this choice is unresolved. `GET /groups/{groupId}/invitations` returns a page of invitation objects without tokens. `POST /invitations/{invitationId}/accept` has no request body and returns the new membership:
+The invitation code is never included in an API response or in logs; PostgreSQL stores only its hash. It is delivered by email (see "Invitation email" below). `GET /groups/{groupId}/invitations` returns a page of invitation objects without tokens. `POST /invitations/{invitationId}/accept` has no request body and returns the new membership:
 
 ```json
 {
@@ -266,11 +270,17 @@ The raw invitation token must be delivered out-of-band through the team-approved
 }
 ```
 
-The earlier proposal, `POST /invitations/accept` with a one-time `{"token": ...}` body, was replaced in SCRUM-13: the token is never delivered while the channel is undecided, and the app already lists the caller's invitations by ID. If the team later adds an email/link channel, a token-based accept route can be added next to these.
+The earlier proposal, `POST /invitations/accept` with a one-time `{"token": ...}` body, was replaced in SCRUM-13 by answering by ID. The email channel below adds `POST /invitations/redeem` next to it.
+
+**Invitation email (additive; the in-app invitation is unchanged):**
+
+- When SMTP is configured (`MAIL_HOST`, `MAIL_FROM`), `POST /groups/{groupId}/invitations` also emails the invitee a link and a 10-character code such as `K7M2Q-9XH4T` (characters without 0/O/1/I/L). Sending is asynchronous and best effort: a mail problem never changes the `201`. Without SMTP nothing is sent.
+- `GET /invite?code=K7M2Q-9XH4T` is public and only answers `302` to `closecircle://invite?code=K7M2Q-9XH4T`, which opens the Android app (anything but letters, digits and `-` is dropped from the code).
+- `POST /invitations/redeem` with `{"code": "K7M2Q-9XH4T"}` (case, spaces and dashes ignored) works exactly like accepting by ID: `200 Membership`, with the same `409` answers. The invitation must have been sent to the caller's account email; another account's code and an unknown code both return `404 INVITATION_NOT_FOUND`. A code alone therefore joins nobody.
 
 **Implemented in SCRUM-12 (in-app delivery):**
 
-- `POST /groups/{groupId}/invitations` is allowed for `OWNER` and `ADMIN` (`403 INSUFFICIENT_ROLE` for `MEMBER`; `404 GROUP_NOT_FOUND` for non-members and unknown groups alike). The email is trimmed and validated; it does not need an account yet, and the response is the same either way. Invitations last 72 hours (CF-02) and start as `PENDING`; the lifetime is configurable with `INVITATION_LIFETIME` (Spring duration, e.g. `2m` for a local simulation of SE-07). The raw token is generated and only its SHA-256 hash is stored; it is never returned while the delivery channel is undecided.
+- `POST /groups/{groupId}/invitations` is allowed for `OWNER` and `ADMIN` (`403 INSUFFICIENT_ROLE` for `MEMBER`; `404 GROUP_NOT_FOUND` for non-members and unknown groups alike). The email is trimmed and validated; it does not need an account yet, and the response is the same either way. Invitations last 72 hours (CF-02) and start as `PENDING`; the lifetime is configurable with `INVITATION_LIFETIME` (Spring duration, e.g. `2m` for a local simulation of SE-07). The server stores only the SHA-256 hash of the invitation code. It sends the code and the actual expiry by email when mail delivery is configured. API responses omit the code.
 - Conflicts return `409`: `ALREADY_MEMBER` when a member of the group already uses that email, `INVITATION_ALREADY_PENDING` when that email already has a pending invitation to the group (case-insensitive, also enforced by a database index).
 - `GET /groups/{groupId}/invitations` (`OWNER`/`ADMIN`) returns `Page<Invitation>` newest first. A `PENDING` invitation past `expiresAt` is reported as `EXPIRED`.
 - `GET /invitations` is how the invitee receives invitations: it returns pending, unexpired invitations addressed to the caller's account email (case-insensitive) for groups they are not already in, newest first. `ReceivedInvitation` is `{invitationId, groupId, groupName, invitedBy: {userId, displayName}, status, createdAt, expiresAt}`; the inviter's email is not exposed.
@@ -419,7 +429,7 @@ Precise coordinates, location payloads, authorization headers, and invitation to
 }
 ```
 
-`data` is a discriminated, versioned payload keyed by `type`; it contains no coordinates. Push delivery, retry, and live transport are outside this REST contract. The notification type registry and retention policy need team approval.
+`data` is a discriminated, versioned payload keyed by `type`; it contains no coordinates. Live transport is outside this REST contract; push is described next. The notification type registry and retention policy need team approval.
 
 **Implemented in SCRUM-24 (T-13), phase 1 of [notification-analysis.md](notification-analysis.md):**
 
@@ -428,7 +438,13 @@ Precise coordinates, location payloads, authorization headers, and invitation to
 - A confirmed change stores one notification for **every other member** of the group (not the member who moved), with `type` `ZONE_ENTRY` or `ZONE_EXIT` and `data` `{memberId, displayName, zoneId, zoneName, eventAt}`. `eventAt` is the `recordedAt` of the first point on the new side. A retried upload never stores a second copy.
 - `GET /notifications` lists only the caller's notifications, newest event first (see T-16 below), with `unreadOnly` (default `false`), `limit` and `cursor`. `readAt` is always present (`null` while unread).
 - `PATCH /notifications/{notificationId}` accepts exactly `{"read":true}` (anything else: `400 VALIDATION_ERROR`). Marking again keeps the first `readAt`. Someone else's or a missing notification: `404 NOTIFICATION_NOT_FOUND`.
-- Not yet: choosing which people and zones notify you (CF-21), push to a closed app (phase 2).
+- Not yet: choosing which people and zones notify you (CF-21).
+
+**Push (FCM, phase 2):**
+
+- `POST /devices` with `{"fcmToken": "..."}` (20 to 4096 characters) registers the caller's device: `204`, idempotent. A token already registered to another account moves to the caller. `POST /devices/unregister` with the same body removes the caller's own registration (on logout): `204`, idempotent. The token is never returned or logged.
+- After commit the server sends a high-priority FCM data message containing only `notificationId`. The app fetches the signed-in account’s notifications and shows the matching unread alert only if the session is still current. Push and polling use the same notification tag. An unregistered FCM token is deleted.
+- Push is off (nothing sent, no error) unless the server has `FIREBASE_SERVICE_ACCOUNT_JSON`. It is best effort: clients keep polling `GET /notifications` as the fallback.
 
 **Implemented in SCRUM-25 (T-16), delayed notifications:**
 
@@ -602,7 +618,7 @@ Sensitive-data rules apply end to end: do not log request bodies, Authorization 
 | Email verification and invite delivery | One-time hashed invitation token; delivery channel/provider not selected | Product, backend | Invitations |
 | Owner transfer and group deletion | Owner-only deletion; owner must transfer before leaving; deletion retention behavior TBD | Product, backend | Group administration |
 | Role capabilities | Matrix in section 2; owner-only role changes and atomic transfer proposed | Product, Android, backend | Authorization and admin UI |
-| Invitation delivery | SCRUM-12 delivers in-app: the invitee sees invitations for their account email via `GET /invitations` and answers them by ID (SCRUM-13). An email/link channel, and whether the API returns a token for it, remain unresolved | Product, backend, Android | Invitation acceptance |
+| Invitation delivery | In-app via `GET /invitations` (SCRUM-12/13), plus an email with a link and a short code redeemed by `POST /invitations/redeem`. The API never returns the code. Which SMTP provider to use is an operations choice | Product, backend, Android | — |
 | Sharing privacy and retention | Self-service controls; uploads while sharing is off and historical retention are unresolved | Product, privacy, Android | Location read/write |
 | Location limits and offline sync | Five-minute future clock skew; history time window, max upload frequency, batch/idempotency semantics TBD | Android, backend | Location upload/history |
 | Location updates and visibility (SCRUM-19) | The latest-location REST response is proposed; choose how clients refresh it and how quickly visibility changes take effect. Only currently authorized, sharing members may appear. | Android, backend, product | Member location view and updates |

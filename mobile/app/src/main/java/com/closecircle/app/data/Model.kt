@@ -89,3 +89,15 @@ data class AlertItem(
 fun interface AlertNotifier {
     fun show(alerts: List<AlertItem>)
 }
+
+/** Resolve an opaque FCM hint only against the current account's authenticated inbox. */
+suspend fun alertFromPush(
+    data: Map<String, String>,
+    token: suspend () -> String?,
+    inbox: suspend (String) -> List<AlertItem>,
+): AlertItem? {
+    val id = data["notificationId"]?.takeIf { it.isNotBlank() } ?: return null
+    val current = token() ?: return null
+    val alert = inbox(current).firstOrNull { it.id == id && it.unread } ?: return null
+    return if (token() == current) alert else null
+}

@@ -42,7 +42,6 @@ import com.closecircle.app.data.Zone
 import com.closecircle.app.domain.ZoneForm
 import com.closecircle.app.domain.radiusText
 import com.closecircle.app.ui.AppViewModel
-import com.closecircle.app.ui.Cap
 import com.closecircle.app.ui.CcCard
 import com.closecircle.app.ui.CcSwitch
 import com.closecircle.app.ui.GearButton
@@ -51,7 +50,6 @@ import com.closecircle.app.ui.PillButton
 import com.closecircle.app.ui.UiState
 import com.closecircle.app.ui.ZoneCircle
 import com.closecircle.app.ui.ZoneEditor
-import com.closecircle.app.ui.outlined
 import com.closecircle.app.ui.theme.Cc
 import java.util.Locale
 
@@ -106,7 +104,7 @@ fun ZonesScreen(ui: UiState, vm: AppViewModel, onSettings: () -> Unit) {
         if (!elder && ui.zones.isNotEmpty()) item {
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Outlined.Info, null, tint = c.muted, modifier = Modifier.size(18.dp))
-                Text("Alertele de sosire și plecare din zone vor fi trimise într-o versiune viitoare; alegerile de mai sus sunt păstrate pe telefon.", color = c.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                Text("Când cineva ajunge într-o zonă activă sau pleacă din ea, ceilalți membri ai grupului primesc o alertă.", color = c.muted, fontSize = 13.sp, lineHeight = 19.sp)
             }
         }
     }
@@ -177,27 +175,6 @@ private fun ZoneCard(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onEdit) { Text("Editează", color = c.accentFg, fontWeight = FontWeight.Bold) }
                             TextButton(onDelete) { Text("Șterge", color = c.red, fontWeight = FontWeight.Bold) }
-                        }
-                    }
-                    if (ui.members.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Cap("MĂ ANUNȚĂ CÂND")
-                        Spacer(Modifier.height(6.dp))
-                        ui.members.forEach { m ->
-                            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(m.name, Modifier.weight(1f), color = c.text, fontWeight = FontWeight.SemiBold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("in" to "Sosește", "out" to "Pleacă").forEach { (k, label) ->
-                                        val key = "${z.id}-${m.id}-$k"
-                                        val on = key in ui.zoneNotify
-                                        Text(
-                                            label,
-                                            Modifier.widthIn(min = 84.dp).outlined(on).clickable { vm.toggleZoneNotify(key) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                                            color = if (on) c.accentFg else c.text, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }

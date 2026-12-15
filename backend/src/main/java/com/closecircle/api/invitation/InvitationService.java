@@ -34,6 +34,7 @@ public class InvitationService {
     private final UserRepository users;
     private final GroupAccess access;
     private final JdbcTemplate jdbc;
+    private final InvitationMailer mailer;
     /**
      * How long an invitation can be answered: {@code closecircle.invitations.lifetime} ({@code INVITATION_LIFETIME}),
      * 72 hours by default as CF-02 requires. Shorter values let the simulator check expiry (SE-07) locally.
@@ -41,10 +42,12 @@ public class InvitationService {
     private final Duration lifetime;
 
     public InvitationService(InvitationRepository invitations, UserRepository users, GroupAccess access,
-            JdbcTemplate jdbc, @Value("${closecircle.invitations.lifetime:72h}") Duration lifetime) {
+            JdbcTemplate jdbc, InvitationMailer mailer,
+            @Value("${closecircle.invitations.lifetime:72h}") Duration lifetime) {
         if (lifetime == null || lifetime.isNegative() || lifetime.isZero()) {
             throw new IllegalArgumentException("closecircle.invitations.lifetime must be a positive duration");
         }
+        this.mailer = mailer;
         this.invitations = invitations;
         this.users = users;
         this.access = access;
@@ -69,16 +72,33 @@ public class InvitationService {
                 WHERE group_id = ? AND lower(invitee_email) = lower(?) AND status = 'PENDING' AND expires_at <= ?
                 """, groupId, email, utc(now));
 
-        var invitation = new Invitation(groupId, inviterId, email, InvitationTokens.hash(InvitationTokens.newToken()),
-                now, now.plus(lifetime));
+        String code = InvitationTokens.newToken();
+        var invitation = new Invitation(groupId, inviterId, email, InvitationTokens.hash(code), now,
+                now.plus(lifetime));
         try {
             invitations.saveAndFlush(invitation);
         } catch (DataIntegrityViolationException e) {
             // V4's unique index: this email already has a pending invitation to this group (also catches races).
             throw new InvitationAlreadyPendingException();
         }
+        // Async and best effort: a mail problem never fails the invitation, which is also shown in the app.
+        mailer.send(email, users.findById(inviterId).map(User::getDisplayName).orElse("Cineva"),
+                jdbc.queryForObject("SELECT name FROM groups WHERE group_id = ?", String.class, groupId),
+                InvitationTokens.display(code), invitation.getExpiresAt());
         return new InvitationResponse(invitation.getId(), groupId, email, InvitationStatus.PENDING,
                 invitation.getCreatedAt(), invitation.getExpiresAt());
+    }
+
+    /**
+     * Joins the group with the code from the invitation email. Same rules as {@link #accept}: the invitation must
+     * have been sent to the caller's account email, otherwise it is "not found", exactly like an unknown code.
+     */
+    @Transactional
+    public MembershipResponse redeem(String code, UUID userId) {
+        UUID invitationId = jdbc.query("SELECT invitation_id FROM invitations WHERE token_hash = ?",
+                (row, n) -> row.getObject(1, UUID.class), InvitationTokens.hash(InvitationTokens.normalize(code)))
+                .stream().findFirst().orElseThrow(InvitationNotFoundException::new);
+        return accept(invitationId, userId);
     }
 
     /** The group's invitations for its owner/admins, newest first. Shows whether each one is still pending. */

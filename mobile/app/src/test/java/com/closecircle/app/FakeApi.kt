@@ -184,6 +184,18 @@ class FakeApi : CloseCircleApi {
         return inv
     }
 
+    override suspend fun redeemInvitation(code: String) {
+        call("redeem $code")
+    }
+
+    override suspend fun registerDevice(fcmToken: String) {
+        call("registerDevice $fcmToken")
+    }
+
+    override suspend fun unregisterDevice(fcmToken: String) {
+        call("unregisterDevice $fcmToken")
+    }
+
     override suspend fun zones(groupId: String): List<ZoneDto> {
         call("zones $groupId")
         failZones?.let { throw it }

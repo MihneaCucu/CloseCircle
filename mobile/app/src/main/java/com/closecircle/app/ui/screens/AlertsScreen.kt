@@ -23,7 +23,10 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +88,17 @@ fun AlertsScreen(ui: UiState, vm: AppViewModel, onSettings: () -> Unit) {
                     PillButton("Acceptă", { vm.answerInvite(inv, accept = true) }, Modifier.weight(1f), container = Color.White, content = Color(0xFF16211F))
                     PillButton("Refuză", { vm.answerInvite(inv, accept = false) }, Modifier.weight(1f), container = Color.Transparent, content = c.onDark, border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)))
                 }
+            }
+        }
+        item {
+            // For an invitation email: the code (or the link, which fills it in) joins the group.
+            Row(Modifier.padding(top = 20.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    ui.inviteCode, vm::setInviteCode, Modifier.weight(1f), singleLine = true,
+                    label = { Text("Am un cod de invitație") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                )
+                PillButton("Intră", vm::redeemInvite, enabled = ui.inviteCode.isNotBlank())
             }
         }
         item { Spacer(Modifier.height(8.dp)) }

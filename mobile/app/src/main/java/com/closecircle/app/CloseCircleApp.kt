@@ -29,6 +29,9 @@ class CloseCircleApp : Application() {
     lateinit var notifier: SystemAlertNotifier
         private set
 
+    /** This phone's FCM token; null while Firebase is not configured (no google-services.json), so push stays off. */
+    val pushToken: suspend () -> String? = { fcmToken(this) }
+
     override fun onCreate() {
         super.onCreate()
         MapLibre.getInstance(this)
