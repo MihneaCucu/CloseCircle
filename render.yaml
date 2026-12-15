@@ -19,6 +19,9 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      # No refresh token in v1: with the 1h default the phone app logs out every hour.
+      - key: JWT_ACCESS_TOKEN_TTL
+        value: "7d"
       - key: CORS_ALLOWED_ORIGINS
         sync: false
       - key: DB_POOL_MAX_SIZE

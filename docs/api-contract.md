@@ -1,6 +1,6 @@
 # CloseCircle REST API contract
 
-**Status:** Draft v0.1 — proposed for review under SCRUM-42. Android, React, simulator, and backend owners must review the open decisions before client implementation. The `dev` baseline includes infrastructure health/info, latest-member-location reads and own-location uploads, with optional freshness/accuracy metadata. PRs #1-5 were reviewed and merged on 15 November 2026. The SCRUM-15 per-group sharing settings routes (`GET`/`PUT`/`DELETE /api/v1/groups/{groupId}/me/sharing` and `GET /api/v1/users/me/sharing`, SCRUM-15/16/17/18) are implemented on their feature branch. SCRUM-41 adds account registration and login (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`) and `GET /api/v1/users/me`; SCRUM-11 adds group creation and listing (`POST /api/v1/groups`, `GET /api/v1/groups`). SCRUM-12 adds invitations (`POST`/`GET /api/v1/groups/{groupId}/invitations` and `GET /api/v1/invitations`). SCRUM-23 (T-12) adds zone management (`GET`/`POST /api/v1/groups/{groupId}/zones`, `PATCH`/`DELETE /api/v1/groups/{groupId}/zones/{zoneId}`). SCRUM-24 (T-13) adds arrival/departure notifications (`GET /api/v1/notifications`, `PATCH /api/v1/notifications/{notificationId}`). SCRUM-26 (T-06) adds the development simulator's control routes (`/api/v1/admin/simulator/scenarios`, off unless `SIMULATOR_ENABLED=true`; see [simulator.md](simulator.md)). Other business routes remain proposals until their owners integrate them.
+**Status:** Draft v0.1 — proposed for review under SCRUM-42. Android, React, simulator, and backend owners must review the open decisions before client implementation. The `dev` baseline includes infrastructure health/info, latest-member-location reads and own-location uploads, with optional freshness/accuracy metadata. PRs #1-5 were reviewed and merged on 15 November 2026. The SCRUM-15 per-group sharing settings routes (`GET`/`PUT`/`DELETE /api/v1/groups/{groupId}/me/sharing` and `GET /api/v1/users/me/sharing`, SCRUM-15/16/17/18) are implemented on their feature branch. SCRUM-41 adds account registration and login (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`) and `GET /api/v1/users/me`; SCRUM-11 adds group creation and listing (`POST /api/v1/groups`, `GET /api/v1/groups`). SCRUM-12 adds invitations (`POST`/`GET /api/v1/groups/{groupId}/invitations` and `GET /api/v1/invitations`); SCRUM-13 adds answering them (`POST /api/v1/invitations/{invitationId}/accept` and `/decline`). SCRUM-14 adds the member list and leaving/removing (`GET /api/v1/groups/{groupId}/members`, `DELETE /api/v1/groups/{groupId}/members/{userId}`). SCRUM-23 (T-12) adds zone management (`GET`/`POST /api/v1/groups/{groupId}/zones`, `PATCH`/`DELETE /api/v1/groups/{groupId}/zones/{zoneId}`). SCRUM-24 (T-13) adds arrival/departure notifications (`GET /api/v1/notifications`, `PATCH /api/v1/notifications/{notificationId}`). SCRUM-26 (T-06) adds the development simulator's control routes (`/api/v1/admin/simulator/scenarios`, off unless `SIMULATOR_ENABLED=true`; see [simulator.md](simulator.md)). Other business routes remain proposals until their owners integrate them.
 
 For the merged SCRUM-19/20/21/22/43 location backend, use the [machine-readable integration contract](contracts/README.md). It records tested read/upload behavior, including configurable metadata, offset timestamp normalization, conservative consent checks and idempotent retries. It is a review draft; these routes are implemented in this checkout, while deployed availability and client acceptance must be checked separately. Its feature details take precedence over older location proposals below for integration testing, without implying team approval.
 
@@ -91,12 +91,13 @@ All other current backend routes require a valid Bearer JWT. The business routes
 | `GET /groups/{groupId}/members` | Group member | User, Admin | UUID `groupId`; `limit`, `cursor` | `200 Page<Member>` |
 | `PATCH /groups/{groupId}/members/{userId}` | Owner | User, Admin | UUIDs; `UpdateMemberRoleRequest` | `200 Member` |
 | `POST /groups/{groupId}/owner` | Current owner | User, Admin | UUID `groupId`; `TransferOwnerRequest` | `200 OwnerTransferResponse` |
-| `DELETE /groups/{groupId}/members/{userId}` | Owner or Admin | User, Admin | UUIDs | `204` |
+| `DELETE /groups/{groupId}/members/{userId}` | Owner or Admin; any member for themselves (leaving) | User, Admin | UUIDs | `204` |
 | `POST /groups/{groupId}/invitations` | Owner or Admin | User, Admin | UUID `groupId`; `CreateInvitationRequest` | `201 Invitation` |
 | `GET /groups/{groupId}/invitations` | Owner or Admin | User, Admin | UUID `groupId`; optional `status`, `limit`, `cursor` | `200 Page<Invitation>` |
 | `DELETE /groups/{groupId}/invitations/{invitationId}` | Owner or Admin | User, Admin | UUIDs | `204` |
 | `GET /invitations` | User JWT | User | `limit`, `cursor` | `200 Page<ReceivedInvitation>` |
-| `POST /invitations/accept` | User JWT | User | `AcceptInvitationRequest` | `200 Membership` |
+| `POST /invitations/{invitationId}/accept` | Invitee | User | UUID `invitationId` | `200 Membership` |
+| `POST /invitations/{invitationId}/decline` | Invitee | User | UUID `invitationId` | `204` |
 | `PUT /groups/{groupId}/me/sharing` | Group member | User | UUID `groupId`; `UpdateSharingRequest` | `200 SharingPreferences` |
 | `DELETE /groups/{groupId}/me/sharing` | Group member | User | UUID `groupId` | `200 SharingPreferences` |
 | `GET /users/me/sharing` | User JWT | User | None | `200 SharedGroups` |
@@ -153,7 +154,7 @@ The examples in this section are normative shapes for the draft contract. All na
 - `displayName`, group `name`, zone `name`: non-empty after trimming; proposed maximum 100 characters.
 - `role`: exactly `OWNER`, `ADMIN`, or `MEMBER`; clients cannot assign `OWNER` through member-management routes.
 - Path parameters ending in `Id` must parse as UUIDs; invalid UUIDs return `400`.
-- `limit` is an integer; `cursor` is an opaque string; `unreadOnly` is a boolean; invitation `status` is one of `PENDING`, `ACCEPTED`, `REVOKED`, or `EXPIRED`.
+- `limit` is an integer; `cursor` is an opaque string; `unreadOnly` is a boolean; invitation `status` is one of `PENDING`, `ACCEPTED`, `DECLINED`, `REVOKED`, or `EXPIRED`.
 - `latitude` and `longitude` must be finite JSON numbers within the ranges in section 1. `radiusM` must be an integer in the database-supported range 10–100000.
 
 ### Authentication
@@ -227,6 +228,14 @@ Creating a group makes the caller its `OWNER` in the same transaction (the Jira 
 
 Ownership transfer is atomic; the previous owner becomes `ADMIN` by default (proposed behavior).
 
+**Implemented in SCRUM-14 (member list, leaving and removing):**
+
+- `GET /groups/{groupId}/members` returns `Page<Member>` (`{userId, displayName, role, joinedAt}`, never the email), oldest member first by `(joinedAt, userId)`, with the standard `limit`/`cursor` pagination. Any current member may read it; anyone else gets `404 GROUP_NOT_FOUND`.
+- `DELETE /groups/{groupId}/members/{userId}` returns `204`. With the caller's own `userId` it means leaving the group. `OWNER` may remove anyone; `ADMIN` may remove admins and members but not the owner; `MEMBER` may only leave (`403 INSUFFICIENT_ROLE` otherwise). A target who is not in the group returns `404 MEMBER_NOT_FOUND`; a caller who is not in it, `404 GROUP_NOT_FOUND`.
+- The owner may leave only as the group's last member, and the group is then deleted with its zones and invitations (database cascade). While other members remain, the owner gets `409 OWNER_CANNOT_LEAVE`. Ownership transfer is not implemented.
+- Removing a membership deletes the member's sharing settings, location history and zone presence in that group (database cascade), so they stop seeing the group's locations and their own location disappears at once; their later reads and uploads in that group return `404 GROUP_NOT_FOUND`. Notifications they already received are kept; new ones only go to current members. A removed person can be invited again.
+- The target's membership row is locked during removal, so two removals of the same member produce one `204` and one `404`. When the owner leaves, the group's invitations and then the group row are locked (the same order as accepting an invitation), so nobody can join while the owner is checked to be alone.
+
 ### Invitations
 
 Create request and response:
@@ -246,11 +255,7 @@ Create request and response:
 }
 ```
 
-The raw invitation token must be delivered out-of-band through the team-approved invitation channel. It is never included in a list response, URL query, or logs; PostgreSQL stores only its hash. The response to `POST /groups/{groupId}/invitations` includes the token only if the team explicitly selects a client-generated invitation-link flow; this choice is unresolved. `GET /groups/{groupId}/invitations` returns a page of invitation objects without tokens. `POST /invitations/accept` request and response:
-
-```json
-{ "token": "one-time-example-token" }
-```
+The raw invitation token must be delivered out-of-band through the team-approved invitation channel. It is never included in a list response, URL query, or logs; PostgreSQL stores only its hash. The response to `POST /groups/{groupId}/invitations` includes the token only if the team explicitly selects a client-generated invitation-link flow; this choice is unresolved. `GET /groups/{groupId}/invitations` returns a page of invitation objects without tokens. `POST /invitations/{invitationId}/accept` has no request body and returns the new membership:
 
 ```json
 {
@@ -261,7 +266,7 @@ The raw invitation token must be delivered out-of-band through the team-approved
 }
 ```
 
-Expired, revoked, already-used, or email-mismatched tokens return `400` with a stable error `code`; the precise public message must not disclose whether an email address has an account.
+The earlier proposal, `POST /invitations/accept` with a one-time `{"token": ...}` body, was replaced in SCRUM-13: the token is never delivered while the channel is undecided, and the app already lists the caller's invitations by ID. If the team later adds an email/link channel, a token-based accept route can be added next to these.
 
 **Implemented in SCRUM-12 (in-app delivery):**
 
@@ -270,6 +275,14 @@ Expired, revoked, already-used, or email-mismatched tokens return `400` with a s
 - `GET /groups/{groupId}/invitations` (`OWNER`/`ADMIN`) returns `Page<Invitation>` newest first. A `PENDING` invitation past `expiresAt` is reported as `EXPIRED`.
 - `GET /invitations` is how the invitee receives invitations: it returns pending, unexpired invitations addressed to the caller's account email (case-insensitive) for groups they are not already in, newest first. `ReceivedInvitation` is `{invitationId, groupId, groupName, invitedBy: {userId, displayName}, status, createdAt, expiresAt}`; the inviter's email is not exposed.
 - Accepting or declining (SCRUM-13) is not part of SCRUM-12.
+
+**Implemented in SCRUM-13 (answering an invitation):**
+
+- `POST /invitations/{invitationId}/accept` returns `200 Membership`: the caller joins the group as `MEMBER` and the invitation becomes `ACCEPTED` (with `accepted_at`), in one transaction. No sharing settings are created, so the new member's location stays hidden until they turn sharing on in that group.
+- `POST /invitations/{invitationId}/decline` returns `204`: the invitation becomes `DECLINED` and the caller is not added. A declined invitation is closed, so the group may invite the same email again.
+- Only the invitee can answer: the invitation must be addressed to the caller's account email (case-insensitive). Someone else's invitation and an unknown ID both return `404 INVITATION_NOT_FOUND`, so the response does not reveal which invitations exist.
+- Answering an invitation that is past `expiresAt` returns `409 INVITATION_EXPIRED`; one already accepted, declined or revoked returns `409 INVITATION_NOT_PENDING`. Accepting into a group the caller already belongs to returns `409 ALREADY_MEMBER` and changes nothing.
+- The invitation row is locked while it is answered, so two answers sent at the same time (a double tap, or accept and decline together) produce exactly one result; the other gets `409 INVITATION_NOT_PENDING`.
 
 ### Sharing and locations
 
@@ -524,11 +537,11 @@ Errors use the RFC 9457 Problem Details shape with a stable CloseCircle `code` e
 | `200` | Successful read or update with a response body |
 | `201` | Resource created; response includes the created representation and `Location` header where applicable |
 | `204` | Successful deletion or action with no response body |
-| `400` | Malformed JSON, validation error, invalid/expired invitation, unsupported query value |
+| `400` | Malformed JSON, validation error, unsupported query value |
 | `401` | Missing, invalid, or expired access token; include `WWW-Authenticate: Bearer` |
 | `403` | Authenticated caller lacks the required role, membership, or sharing permission |
 | `404` | Resource absent or not visible to the caller; avoid confirming another group's existence |
-| `409` | Unique conflict, duplicate membership/invitation, or invalid state transition |
+| `409` | Unique conflict, duplicate membership/invitation, or invalid state transition (such as answering an expired or already answered invitation) |
 | `413` | Request exceeds agreed body/batch limits |
 | `415` | Unsupported media type |
 | `429` | Rate limit exceeded; include `Retry-After` when known |
@@ -544,7 +557,7 @@ Clients should retry idempotent reads on transient `503`/network errors with bou
 1. Android calls `POST /auth/register` or `POST /auth/login`, then stores the access token using platform-secure storage.
 2. The app calls `POST /groups`; the server creates the group and an `OWNER` membership transactionally.
 3. An owner/admin calls `POST /groups/{groupId}/invitations`; the invitation token is delivered through the approved channel.
-4. The invitee authenticates, then calls `POST /invitations/accept` with the one-time token. The server verifies token hash, expiry, status, and email match before creating membership.
+4. The invitee authenticates, sees the invitation in `GET /invitations`, then calls `POST /invitations/{invitationId}/accept` (or `/decline`). The server verifies the email match, status and expiry before creating the membership.
 
 ### Share and view locations
 
@@ -589,7 +602,7 @@ Sensitive-data rules apply end to end: do not log request bodies, Authorization 
 | Email verification and invite delivery | One-time hashed invitation token; delivery channel/provider not selected | Product, backend | Invitations |
 | Owner transfer and group deletion | Owner-only deletion; owner must transfer before leaving; deletion retention behavior TBD | Product, backend | Group administration |
 | Role capabilities | Matrix in section 2; owner-only role changes and atomic transfer proposed | Product, Android, backend | Authorization and admin UI |
-| Invitation delivery | SCRUM-12 delivers in-app: the invitee sees invitations for their account email via `GET /invitations`. An email/link channel, and whether the API returns a token for it, remain unresolved | Product, backend, Android | Invitation acceptance |
+| Invitation delivery | SCRUM-12 delivers in-app: the invitee sees invitations for their account email via `GET /invitations` and answers them by ID (SCRUM-13). An email/link channel, and whether the API returns a token for it, remain unresolved | Product, backend, Android | Invitation acceptance |
 | Sharing privacy and retention | Self-service controls; uploads while sharing is off and historical retention are unresolved | Product, privacy, Android | Location read/write |
 | Location limits and offline sync | Five-minute future clock skew; history time window, max upload frequency, batch/idempotency semantics TBD | Android, backend | Location upload/history |
 | Location updates and visibility (SCRUM-19) | The latest-location REST response is proposed; choose how clients refresh it and how quickly visibility changes take effect. Only currently authorized, sharing members may appear. | Android, backend, product | Member location view and updates |

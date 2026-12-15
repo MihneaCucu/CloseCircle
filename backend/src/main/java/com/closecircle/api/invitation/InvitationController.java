@@ -51,6 +51,19 @@ public class InvitationController {
         return invitationService.listReceived(currentUserId(jwt), limit, cursor);
     }
 
+    /** The invitee accepts and joins the group as a MEMBER. */
+    @PostMapping("/invitations/{invitationId}/accept")
+    public MembershipResponse accept(@PathVariable UUID invitationId, @AuthenticationPrincipal Jwt jwt) {
+        return invitationService.accept(invitationId, currentUserId(jwt));
+    }
+
+    /** The invitee declines; they are not added to the group. */
+    @PostMapping("/invitations/{invitationId}/decline")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void decline(@PathVariable UUID invitationId, @AuthenticationPrincipal Jwt jwt) {
+        invitationService.decline(invitationId, currentUserId(jwt));
+    }
+
     private static UUID currentUserId(Jwt jwt) {
         // SecurityConfig has already verified that "sub" is a UUID.
         return UUID.fromString(jwt.getSubject());

@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -13,6 +14,7 @@ import java.util.function.Function;
 
 import com.closecircle.api.error.ApiProblem;
 import com.closecircle.api.group.GroupAccess;
+import com.closecircle.api.group.MemberRole;
 import com.closecircle.api.pagination.KeysetCursor;
 import com.closecircle.api.pagination.PageResponse;
 import com.closecircle.api.user.User;
@@ -131,6 +133,75 @@ public class InvitationService {
     }
 
     /**
+     * The invitee joins the group as a MEMBER. The membership and the ACCEPTED status are written in one
+     * transaction, so there is never one without the other.
+     * No sharing settings row is created: the new member's location stays hidden until they turn sharing on.
+     */
+    @Transactional
+    public MembershipResponse accept(UUID invitationId, UUID userId) {
+        LockedInvitation invitation = lockOpenInvitation(invitationId, userId);
+        // Truncated like the database stores it, so the response shows exactly the stored joined_at.
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        // Inviting an existing member is refused, but the caller could have joined some other way since then.
+        int added = jdbc.update("""
+                INSERT INTO group_members (group_id, user_id, member_role, joined_at) VALUES (?, ?, 'MEMBER', ?)
+                ON CONFLICT (group_id, user_id) DO NOTHING
+                """, invitation.groupId(), userId, utc(now));
+        if (added == 0) {
+            throw new AlreadyMemberException("You are already a member of this group.");
+        }
+        jdbc.update("UPDATE invitations SET status = 'ACCEPTED', accepted_at = ? WHERE invitation_id = ?",
+                utc(now), invitationId);
+        return new MembershipResponse(invitation.groupId(), userId, MemberRole.MEMBER, now);
+    }
+
+    /** The invitee says no: the invitation is closed as DECLINED and nobody is added to the group. */
+    @Transactional
+    public void decline(UUID invitationId, UUID userId) {
+        lockOpenInvitation(invitationId, userId);
+        jdbc.update("UPDATE invitations SET status = 'DECLINED' WHERE invitation_id = ?", invitationId);
+    }
+
+    /**
+     * Finds the caller's invitation, locks its row until the transaction ends, and checks it can still be answered.
+     * The lock puts two answers at the same time (a double tap, or accept and decline together) one after the
+     * other: the second one waits, then sees the first one's result and gets INVITATION_NOT_PENDING.
+     */
+    private LockedInvitation lockOpenInvitation(UUID invitationId, UUID userId) {
+        // Joined on the caller's account email (any letter case): someone else's invitation is simply not found,
+        // with the same 404 as an unknown id, so nobody can find out which invitations exist.
+        List<LockedInvitation> rows = jdbc.query("""
+                SELECT i.group_id, i.status, i.expires_at
+                FROM invitations i
+                JOIN users u ON lower(u.email) = lower(i.invitee_email)
+                WHERE i.invitation_id = ? AND u.user_id = ?
+                FOR UPDATE OF i
+                """, (row, n) -> new LockedInvitation(
+                        row.getObject("group_id", UUID.class),
+                        InvitationStatus.valueOf(row.getString("status")),
+                        instant(row, "expires_at")),
+                invitationId, userId);
+        if (rows.isEmpty()) {
+            throw new InvitationNotFoundException();
+        }
+        LockedInvitation invitation = rows.get(0);
+        // Nothing updates a row when it expires, so a PENDING row past expires_at is expired too
+        // (same rule as listReceived: open only while expires_at > now).
+        boolean expired = invitation.status() == InvitationStatus.EXPIRED
+                || (invitation.status() == InvitationStatus.PENDING && !invitation.expiresAt().isAfter(Instant.now()));
+        if (expired) {
+            throw new InvitationExpiredException();
+        }
+        if (invitation.status() != InvitationStatus.PENDING) {
+            throw new InvitationNotPendingException();
+        }
+        return invitation;
+    }
+
+    private record LockedInvitation(UUID groupId, InvitationStatus status, Instant expiresAt) {
+    }
+
+    /**
      * Runs {@code select} (whose WHERE clause is already open) newest first, one page at a time.
      * Same keyset pagination as the group list: one extra row tells whether another page exists.
      */
@@ -173,8 +244,32 @@ public class InvitationService {
 
     static class AlreadyMemberException extends ApiProblem {
         AlreadyMemberException() {
-            super(HttpStatus.CONFLICT, "ALREADY_MEMBER", "Already a member",
-                    "A member of this group already uses this email address.");
+            this("A member of this group already uses this email address.");
+        }
+
+        AlreadyMemberException(String detail) {
+            super(HttpStatus.CONFLICT, "ALREADY_MEMBER", "Already a member", detail);
+        }
+    }
+
+    static class InvitationNotFoundException extends ApiProblem {
+        InvitationNotFoundException() {
+            super(HttpStatus.NOT_FOUND, "INVITATION_NOT_FOUND", "Invitation not found",
+                    "The invitation does not exist or was not sent to you.");
+        }
+    }
+
+    static class InvitationExpiredException extends ApiProblem {
+        InvitationExpiredException() {
+            super(HttpStatus.CONFLICT, "INVITATION_EXPIRED", "Invitation expired",
+                    "This invitation has expired. Ask for a new one.");
+        }
+    }
+
+    static class InvitationNotPendingException extends ApiProblem {
+        InvitationNotPendingException() {
+            super(HttpStatus.CONFLICT, "INVITATION_NOT_PENDING", "Invitation already answered",
+                    "This invitation was already accepted, declined or cancelled.");
         }
     }
 

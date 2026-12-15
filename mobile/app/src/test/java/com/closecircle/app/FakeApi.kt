@@ -11,6 +11,8 @@ import com.closecircle.app.data.api.CreateZoneRequest
 import com.closecircle.app.data.api.GroupDto
 import com.closecircle.app.data.api.InvitationDto
 import com.closecircle.app.data.api.LatestLocationDto
+import com.closecircle.app.data.api.LocationDto
+import com.closecircle.app.data.api.MemberDto
 import com.closecircle.app.data.api.NotificationDto
 import com.closecircle.app.data.api.ReceivedInvitationDto
 import com.closecircle.app.data.api.SharedGroupDto
@@ -46,6 +48,9 @@ class FakeApi : CloseCircleApi {
     var sent = mutableMapOf<String, List<InvitationDto>>()
     var zones = mutableMapOf<String, MutableList<ZoneDto>>()
     var notifications = mutableListOf<NotificationDto>()
+    /** Everyone in each group, by group id. The signed-in user is [myId]. */
+    var people = mutableMapOf<String, MutableList<MemberDto>>()
+    var myId = "u1"
 
     /** Fails only the notification list, to prove a server without notification routes does not break the rest. */
     var failNotifications: ApiException? = null
@@ -67,6 +72,17 @@ class FakeApi : CloseCircleApi {
 
     private fun auth(email: String, name: String) = AuthResponse("token-$email", "2026-11-16T22:00:00Z", UserDto("u1", email, name))
 
+    val uploads = mutableListOf<Pair<String, LocationDto>>()
+
+    /** The group whose upload is refused, as when its sharing was just switched off. */
+    var refuseUpload: String? = null
+
+    override suspend fun uploadLocation(groupId: String, location: LocationDto) {
+        call("upload $groupId")
+        if (groupId == refuseUpload) throw ApiException(403, "LOCATION_SHARING_DISABLED")
+        uploads += groupId to location
+    }
+
     override suspend fun register(email: String, password: String, displayName: String): AuthResponse {
         call("register $email")
         return auth(email, displayName)
@@ -85,6 +101,27 @@ class FakeApi : CloseCircleApi {
     override suspend fun createGroup(name: String): GroupDto {
         call("createGroup $name")
         return GroupDto("g-${groups.size + 1}", name, 1, "OWNER").also { groups += it }
+    }
+
+    override suspend fun me(): UserDto {
+        call("me")
+        return UserDto(myId, "ana@b.ro", "Ana")
+    }
+
+    override suspend fun groupMembers(groupId: String): List<MemberDto> {
+        call("members $groupId")
+        return people[groupId].orEmpty().toList()
+    }
+
+    /** Same rules as the backend for what the app can trigger: unknown member 404, owner with others 409. */
+    override suspend fun removeMember(groupId: String, userId: String) {
+        call("removeMember $groupId $userId")
+        val list = people[groupId] ?: throw ApiException(404, "GROUP_NOT_FOUND")
+        val target = list.firstOrNull { it.userId == userId } ?: throw ApiException(404, "MEMBER_NOT_FOUND")
+        if (userId == myId && target.role == "OWNER" && list.size > 1) throw ApiException(409, "OWNER_CANNOT_LEAVE")
+        list.remove(target)
+        if (userId == myId) groups.removeAll { it.groupId == groupId }
+        else groups.replaceAll { if (it.groupId == groupId) it.copy(memberCount = it.memberCount - 1) else it }
     }
 
     override suspend fun mySharing(): List<SharedGroupDto> {
@@ -127,6 +164,24 @@ class FakeApi : CloseCircleApi {
         call("received")
         failReceived?.let { throw it }
         return received.toList()
+    }
+
+    override suspend fun acceptInvitation(invitationId: String) {
+        call("accept $invitationId")
+        val inv = answer(invitationId)
+        groups += GroupDto(inv.groupId, inv.groupName, 2, "MEMBER")
+    }
+
+    override suspend fun declineInvitation(invitationId: String) {
+        call("decline $invitationId")
+        answer(invitationId)
+    }
+
+    /** Like the backend: an answered invitation stops waiting, and one that is not waiting cannot be answered. */
+    private fun answer(invitationId: String): ReceivedInvitationDto {
+        val inv = received.firstOrNull { it.invitationId == invitationId } ?: throw ApiException(404, "INVITATION_NOT_FOUND")
+        received.remove(inv)
+        return inv
     }
 
     override suspend fun zones(groupId: String): List<ZoneDto> {

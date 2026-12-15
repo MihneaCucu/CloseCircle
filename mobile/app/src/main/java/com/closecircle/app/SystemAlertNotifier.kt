@@ -17,7 +17,8 @@ import com.closecircle.app.data.AlertNotifier
 /**
  * Shows zone arrivals and departures as Android notifications. Each one is tagged with its notification ID,
  * so the same event is never stacked twice. Tapping it opens the app on the Alerte tab.
- * This only works while the app process is running (it polls); a closed app needs push (FCM), a later phase.
+ * This only works while the app process is running (it polls, and the location sharing service keeps it running
+ * while sharing is on); otherwise a closed app needs push (FCM), a later phase.
  */
 class SystemAlertNotifier(private val context: Context) : AlertNotifier {
     init {
@@ -51,6 +52,7 @@ class SystemAlertNotifier(private val context: Context) : AlertNotifier {
                 .setShowWhen(true)
                 .setContentIntent(open)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(true) // the open app and the sharing service may both post it
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
                 .build()
             manager.notify(a.id, 0, notification)

@@ -52,8 +52,20 @@ class AppRepository(private val api: CloseCircleApi) {
         api.invite(groupId, email)
     }
 
+    suspend fun answerInvite(invitationId: String, accept: Boolean) {
+        if (accept) api.acceptInvitation(invitationId) else api.declineInvitation(invitationId)
+    }
+
     suspend fun createGroup(name: String) {
         api.createGroup(name)
+    }
+
+    suspend fun myUserId(): String = api.me().userId
+
+    suspend fun people(groupId: String): List<Person> = api.groupMembers(groupId).map { Person(it.userId, it.displayName, it.role) }
+
+    suspend fun removeMember(groupId: String, userId: String) {
+        api.removeMember(groupId, userId)
     }
 
     suspend fun startSharing(groupId: String, durId: DurId, customMin: Int?) {

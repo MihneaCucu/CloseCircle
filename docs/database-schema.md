@@ -136,12 +136,14 @@ The primary key is `(group_id, user_id)`, allowing a user to belong to multiple 
 | `invited_by` | `UUID` | Required FK to `users.user_id`; deletion is restricted. |
 | `invitee_email` | `VARCHAR(320)` | Required; has a case-insensitive lookup index. |
 | `token_hash` | `VARCHAR(255)` | Required and unique; persist a hash, not the raw invitation token. |
-| `status` | `VARCHAR(20)` | Required; defaults to `PENDING`; allowed values: `PENDING`, `ACCEPTED`, `REVOKED`, `EXPIRED`. |
+| `status` | `VARCHAR(20)` | Required; defaults to `PENDING`; allowed values: `PENDING`, `ACCEPTED`, `DECLINED`, `REVOKED`, `EXPIRED` (`DECLINED` added by V7). |
 | `created_at`, `expires_at` | `TIMESTAMPTZ` | Required; expiry must be later than creation. |
 | `accepted_at` | `TIMESTAMPTZ` | Nullable; must be set exactly when status is `ACCEPTED`. |
 
 There is intentionally no FK from `invitee_email` to `users`: an invite can be created before its recipient has an account.
 `V4__one_pending_invitation_per_email.sql` (SCRUM-12) adds a partial unique index `invitations_one_pending_per_email` on `(group_id, lower(invitee_email)) WHERE status = 'PENDING'`: at most one pending invitation per email and group. Nothing updates a row when it expires, so the API marks a person's expired `PENDING` rows as `EXPIRED` before inviting them again.
+
+`V7__declined_invitations.sql` (SCRUM-13) replaces the `invitations_status_ck` check constraint to also allow `DECLINED`: the invitee refused, the invitation is closed and nobody was added. Because V4's index only covers `PENDING` rows, a declined person can be invited again. Accepting sets `ACCEPTED` and `accepted_at` and inserts the `group_members` row in the same transaction.
 The FK on `invited_by` only checks that the sender exists; check group membership and role in the service layer.
 
 ### `shares`

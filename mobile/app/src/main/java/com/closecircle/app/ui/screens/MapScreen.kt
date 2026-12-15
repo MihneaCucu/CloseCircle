@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +51,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.closecircle.app.data.Group
+import com.closecircle.app.data.Person
+import com.closecircle.app.data.canLeave
+import com.closecircle.app.data.canRemove
 import com.closecircle.app.domain.leftText
 import com.closecircle.app.ui.AppViewModel
 import com.closecircle.app.ui.Dot
@@ -74,6 +79,7 @@ fun MapScreen(ui: UiState, vm: AppViewModel, onManage: () -> Unit, onSettings: (
     }
     var inviting by remember { mutableStateOf(false) }
     if (inviting) InviteDialog(group, vm) { inviting = false }
+    ui.people?.let { MembersDialog(group, it, ui.myId, vm) }
     BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
         val mapHeight = maxHeight * 0.50f
         Box(Modifier.fillMaxWidth().height(mapHeight)) {
@@ -105,6 +111,10 @@ fun MapScreen(ui: UiState, vm: AppViewModel, onManage: () -> Unit, onSettings: (
                         // Editing actions are hidden in elder mode, like "Zonă nouă".
                         if (group.canInvite && !elder) {
                             Text("+ Invită", Modifier.clickable { inviting = true }, color = c.accentFg, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        // Everyone in the group (this list only shows who shares), with leaving and removing.
+                        if (!elder) {
+                            Text("Toți membrii", Modifier.clickable { vm.openMembers(group) }, color = c.accentFg, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
                         }
                         if (!elder) Text("${ui.members.size} din ${(group.members - 1).coerceAtLeast(0)} partajează", fontSize = 12.sp, color = c.muted)
                     }
@@ -222,6 +232,7 @@ private fun SentRow(inv: SentInvite, now: Long) {
         "PENDING" -> "În așteptare · expiră în ${leftText(inv.expiresAt - now)}"
         "EXPIRED" -> "Expirată"
         "ACCEPTED" -> "Acceptată"
+        "DECLINED" -> "Refuzată"
         else -> "Anulată"
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -257,3 +268,79 @@ private fun InviteDialog(group: Group, vm: AppViewModel, onDismiss: () -> Unit) 
         dismissButton = { TextButton(onDismiss) { Text("Anulează") } },
     )
 }
+
+/**
+ * Everyone in the group with their role. The owner and admins can remove members (the backend enforces who may remove whom);
+ * everyone can leave, except the owner while others remain. Both ask for confirmation, since neither can be undone.
+ */
+@Composable
+private fun MembersDialog(group: Group, people: List<Person>, myId: String?, vm: AppViewModel) {
+    val c = Cc.colors
+    var removing by remember { mutableStateOf<Person?>(null) }
+    var leaving by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = vm::closeMembers,
+        title = { Text("Membrii grupului ${group.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                people.forEach { p ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (p.id == myId) "${p.name} (tu)" else p.name, color = c.text, fontWeight = FontWeight.Bold)
+                            Text(roleText(p.role), color = c.muted, fontSize = 12.sp)
+                        }
+                        if (group.canRemove(p, myId)) {
+                            TextButton({ removing = p }) { Text("Elimină", color = c.red) }
+                        }
+                    }
+                }
+                if (group.canLeave(people.size)) {
+                    TextButton({ leaving = true }, Modifier.padding(top = 8.dp)) { Text("Părăsește grupul", color = c.red) }
+                } else {
+                    Text("Ca proprietar, poți părăsi grupul după ce elimini ceilalți membri.", Modifier.padding(top = 8.dp), color = c.muted, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(vm::closeMembers) { Text("Închide") } },
+    )
+    // Composed after the list, so they open on top of it.
+    removing?.let { p ->
+        ConfirmDialog(
+            title = "Elimini pe ${p.name}?",
+            text = "${p.name} nu va mai vedea grupul și locațiile membrilor, iar locația sa nu va mai fi vizibilă aici.",
+            action = "Elimină",
+            onConfirm = { vm.removeMember(group, p); removing = null },
+            onDismiss = { removing = null },
+        )
+    }
+    if (leaving) {
+        val alone = group.role == "OWNER"
+        ConfirmDialog(
+            title = "Părăsești ${group.name}?",
+            text = if (alone) "Ești singurul membru, așa că grupul va fi șters, împreună cu zonele și invitațiile lui."
+            else "Nu vei mai vedea locațiile membrilor, iar locația ta nu va mai fi partajată în acest grup.",
+            action = if (alone) "Șterge grupul" else "Părăsește",
+            onConfirm = { vm.leaveGroup(group); leaving = false },
+            onDismiss = { leaving = false },
+        )
+    }
+}
+
+private fun roleText(role: String) = when (role) {
+    "OWNER" -> "Proprietar"
+    "ADMIN" -> "Administrator"
+    else -> "Membru"
+}
+
+@Composable
+private fun ConfirmDialog(title: String, text: String, action: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val c = Cc.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = { TextButton(onConfirm) { Text(action, color = c.red) } },
+        dismissButton = { TextButton(onDismiss) { Text("Anulează") } },
+    )
+}
+
