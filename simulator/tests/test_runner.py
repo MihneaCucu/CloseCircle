@@ -90,6 +90,24 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(1, len(ana.uploads))
         self.assertEqual(datetime(2026, 12, 14, 20, 0, 5, tzinfo=timezone.utc), clock.moment)
 
+    def test_a_scenario_stopped_while_sending_kept_points_sends_no_more(self):
+        answers = iter([True] * 6 + [True, True, False])  # 6 steps, then the first 2 kept points, then stopped
+        logs = []
+        steps = [Record(0, HERE), Record(0, HERE), Record(0, HERE), Record(0, HERE), Record(0, HERE), Flush(0),
+                 Upload(0, HERE)]
+        plan = scenarios.Plan("TEST", "test", steps)
+        ana = FakeAccount("Ana")
+        report = Runner(GROUP, [ana], lambda: next(answers), FakeClock(), log=logs.append).run(plan)
+        self.assertTrue(report["stoppedEarly"])
+        self.assertEqual(3, len(ana.uploads), "the 1st is sent unchecked, the 2nd and 3rd after a check")
+        self.assertEqual(2, report["unsentPoints"])
+        self.assertIn("2 stored points not sent", logs[-1])
+
+    def test_a_scenario_stopped_before_reconnecting_counts_the_points_left_on_the_device(self):
+        answers = iter([True, True, False])
+        report, (ana,), _ = run([Record(0, HERE), Record(0, HERE), Flush(0)], should_continue=lambda: next(answers))
+        self.assertEqual(([], 2), (ana.uploads, report["unsentPoints"]))
+
     def test_a_whole_scenario_plays_against_the_fake(self):
         plan = scenarios.build("REVOCATION", scenarios.Zone(44.4355, 26.1025, 200), 1, random.Random(1))
         ana = FakeAccount("Ana")

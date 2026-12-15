@@ -40,18 +40,16 @@ class Runner:
         report = {"scenario": plan.scenario, "expected": plan.expected, "groupId": self.group_id,
                   "members": [{"userId": a.user_id, "displayName": a.display_name} for a in self.accounts],
                   "startedAt": iso(self.clock.now()), "finishedAt": None, "stoppedEarly": False,
-                  "marks": [], "events": []}
+                  "unsentPoints": 0, "marks": [], "events": []}
         kept = defaultdict(list)  # points a member's device holds while offline
         self.log(f"{plan.scenario}: {plan.expected}")
         for step in plan.steps:
             if not self.should_continue():
                 report["stoppedEarly"] = True
-                self.log("Scenario stopped through the API; stopping the simulation.")
                 break
             if isinstance(step, Wait):
                 if not self._wait(step.seconds):
                     report["stoppedEarly"] = True
-                    self.log("Scenario stopped through the API; stopping the simulation.")
                     break
             elif isinstance(step, Upload):
                 self._upload(report, step.member, step.point, self.clock.now(), step.note, step.expect_rejected)
@@ -59,10 +57,9 @@ class Runner:
                 kept[step.member].append((step.point, self.clock.now(), step.note))
                 self._event(report, "record", step.member, note=step.note)
             elif isinstance(step, Flush):
-                points, kept[step.member] = kept[step.member], []
-                self.log(f"  {self._name(step.member)}: {step.note} ({len(points)} points)")
-                for point, recorded, note in points:
-                    self._upload(report, step.member, point, recorded, note, False, quiet=True)
+                if not self._flush(report, step, kept):
+                    report["stoppedEarly"] = True
+                    break
             elif isinstance(step, Share):
                 self._sharing(report, step.member, "share", lambda a: a.share(self.group_id, step.minutes),
                               f"sharing on for {step.minutes} min" if step.minutes else "sharing on")
@@ -73,8 +70,25 @@ class Runner:
                 report["marks"].append({"name": step.name, "at": iso(self.clock.now())})
             else:
                 raise TypeError(f"unknown step {step!r}")
+        if report["stoppedEarly"]:
+            unsent = sum(len(points) for points in kept.values()) + report["unsentPoints"]
+            report["unsentPoints"] = unsent
+            self.log("Scenario stopped through the API; stopping the simulation"
+                     + (f" ({unsent} stored points not sent)." if unsent else "."))
         report["finishedAt"] = iso(self.clock.now())
         return report
+
+    def _flush(self, report, step, kept):
+        """Sends the member's stored points, oldest first. Checks before each one whether the scenario was stopped,
+        since there can be over a hundred of them; returns False if it was, leaving the rest unsent."""
+        points, kept[step.member] = kept[step.member], []
+        self.log(f"  {self._name(step.member)}: {step.note} ({len(points)} points)")
+        for i, (point, recorded, note) in enumerate(points):
+            if i > 0 and not self.should_continue():
+                report["unsentPoints"] += len(points) - i
+                return False
+            self._upload(report, step.member, point, recorded, note, False, quiet=True)
+        return True
 
     def _wait(self, seconds):
         """Sleeps, checking at least every ``poll_s`` seconds whether the scenario should go on."""
