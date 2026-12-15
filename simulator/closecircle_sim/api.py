@@ -113,6 +113,9 @@ class Account:
     def accept_invitation(self, invitation_id):
         return self.call("POST", f"/invitations/{invitation_id}/accept")
 
+    def groups(self):
+        return self.call("GET", "/groups", query={"limit": 100})["items"]
+
     def members(self, group_id):
         return self.call("GET", f"/groups/{group_id}/members", query={"limit": 100})["items"]
 
@@ -147,7 +150,14 @@ class Account:
         return self.call("GET", f"/groups/{group_id}/locations/latest", query={"limit": 100})["items"]
 
     def notifications(self):
-        return self.call("GET", "/notifications", query={"limit": 100})["items"]
+        """Every notification of this account, newest event first (follows the pages)."""
+        items, cursor = [], None
+        while True:
+            page = self.call("GET", "/notifications", query={"limit": 100, "cursor": cursor})
+            items += page["items"]
+            cursor = page.get("nextCursor")
+            if not cursor:
+                return items
 
     # --- simulator control (backend routes exist only with SIMULATOR_ENABLED=true) ---
 

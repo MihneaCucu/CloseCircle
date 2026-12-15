@@ -27,14 +27,17 @@ def iso(moment):
 
 
 class Runner:
-    def __init__(self, group_id, accounts, should_continue=lambda: True, clock=None, log=print, poll_s=5):
-        """``accounts[i]`` is the account of member i in the plan."""
+    def __init__(self, group_id, accounts, should_continue=lambda: True, clock=None, log=print, poll_s=5,
+                 on_mark=None):
+        """``accounts[i]`` is the account of member i in the plan. ``on_mark(name)`` runs at every Mark step, while
+        the scenario is paused there: the verification (T-19) uses it to look at the API at exact moments."""
         self.group_id = group_id
         self.accounts = accounts
         self.should_continue = should_continue
         self.clock = clock or SystemClock()
         self.log = log
         self.poll_s = poll_s
+        self.on_mark = on_mark
 
     def run(self, plan):
         report = {"scenario": plan.scenario, "expected": plan.expected, "groupId": self.group_id,
@@ -68,6 +71,8 @@ class Runner:
                               "sharing revoked")
             elif isinstance(step, Mark):
                 report["marks"].append({"name": step.name, "at": iso(self.clock.now())})
+                if self.on_mark is not None:
+                    self.on_mark(step.name)
             else:
                 raise TypeError(f"unknown step {step!r}")
         if report["stoppedEarly"]:
