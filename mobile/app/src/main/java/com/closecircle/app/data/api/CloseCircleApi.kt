@@ -8,6 +8,18 @@ interface CloseCircleApi {
     suspend fun groups(): List<GroupDto>
     suspend fun createGroup(name: String): GroupDto
 
+    /** The signed-in user; the app needs its id to tell "you" apart in a member list. */
+    suspend fun me(): UserDto
+
+    /** Everyone in the group with their role, oldest member first. Any member may read it. */
+    suspend fun groupMembers(groupId: String): List<MemberDto>
+
+    /**
+     * Removes [userId] from the group; with the caller's own id this is leaving. Throws ApiException with code
+     * INSUFFICIENT_ROLE, MEMBER_NOT_FOUND or OWNER_CANNOT_LEAVE (the owner, while other members remain).
+     */
+    suspend fun removeMember(groupId: String, userId: String)
+
     /** The groups the caller shares with right now (sharing on and not expired). */
     suspend fun mySharing(): List<SharedGroupDto>
 
@@ -30,6 +42,15 @@ interface CloseCircleApi {
 
     /** Pending invitations sent to the caller's account email. */
     suspend fun receivedInvitations(): List<ReceivedInvitationDto>
+
+    /**
+     * Joins the group as a MEMBER. Throws ApiException with code INVITATION_EXPIRED, INVITATION_NOT_PENDING (already
+     * answered), INVITATION_NOT_FOUND or ALREADY_MEMBER.
+     */
+    suspend fun acceptInvitation(invitationId: String)
+
+    /** Closes the invitation without joining. Same error codes as [acceptInvitation], except ALREADY_MEMBER. */
+    suspend fun declineInvitation(invitationId: String)
 
     /** The group's zones, newest first. Any member may read them. */
     suspend fun zones(groupId: String): List<ZoneDto>
@@ -69,6 +90,16 @@ class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
     override suspend fun createGroup(name: String): GroupDto =
         client.send("POST", "/api/v1/groups", json.encodeToString(CreateGroupRequest(name))) { json.decodeFromString<GroupDto>(it) }
 
+    override suspend fun me(): UserDto =
+        client.send("GET", "/api/v1/users/me") { json.decodeFromString<UserDto>(it) }
+
+    // shortcut: first page only (up to 100 members), like groups(); follow nextCursor for bigger groups
+    override suspend fun groupMembers(groupId: String): List<MemberDto> =
+        client.send("GET", "/api/v1/groups/$groupId/members?limit=100") { json.decodeFromString<Page<MemberDto>>(it).items }
+
+    override suspend fun removeMember(groupId: String, userId: String) =
+        client.send("DELETE", "/api/v1/groups/$groupId/members/$userId") { }
+
     override suspend fun mySharing(): List<SharedGroupDto> =
         client.send("GET", "/api/v1/users/me/sharing") { json.decodeFromString<SharedGroupsDto>(it).items }
 
@@ -94,6 +125,13 @@ class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
 
     override suspend fun receivedInvitations(): List<ReceivedInvitationDto> =
         client.send("GET", "/api/v1/invitations?limit=100") { json.decodeFromString<Page<ReceivedInvitationDto>>(it).items }
+
+    // The membership in the response is not needed: the app reloads its groups right after.
+    override suspend fun acceptInvitation(invitationId: String) =
+        client.send("POST", "/api/v1/invitations/$invitationId/accept") { }
+
+    override suspend fun declineInvitation(invitationId: String) =
+        client.send("POST", "/api/v1/invitations/$invitationId/decline") { }
 
     // shortcut: first page only (up to 100 zones per group); follow nextCursor if a group ever needs more
     override suspend fun zones(groupId: String): List<ZoneDto> =

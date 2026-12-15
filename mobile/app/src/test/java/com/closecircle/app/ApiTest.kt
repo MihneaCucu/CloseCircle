@@ -178,6 +178,32 @@ class ApiTest {
     }
 
     @Test
+    fun answeringAnInvitationUsesTheRoutesOfTheBackend() = runBlocking {
+        server.enqueue(json("""{"groupId":"g9","userId":"u1","role":"MEMBER","joinedAt":"2026-12-14T09:00:00Z"}"""))
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(json("""{"type":"x","title":"Invitation expired","status":409,"code":"INVITATION_EXPIRED"}""", 409))
+
+        api.acceptInvitation("i2")
+        val accept = server.takeRequest()
+        assertEquals("POST", accept.method)
+        assertEquals("/api/v1/invitations/i2/accept", accept.path)
+        assertEquals("Bearer t0ken", accept.getHeader("Authorization"))
+
+        api.declineInvitation("i3")
+        val decline = server.takeRequest()
+        assertEquals("POST", decline.method)
+        assertEquals("/api/v1/invitations/i3/decline", decline.path)
+
+        try {
+            api.acceptInvitation("i4")
+            fail("expected an exception")
+        } catch (e: ApiException) {
+            assertEquals(409, e.status)
+            assertEquals("INVITATION_EXPIRED", e.code)
+        }
+    }
+
+    @Test
     fun zonesUseTheRoutesAndShapesOfTheBackend() = runBlocking {
         val zone = """{"zoneId":"z1","groupId":"g1","name":"Acasă","center":{"latitude":44.4268,"longitude":26.1025},"radiusM":150,"enabled":true,"createdBy":"u1","createdAt":"2026-12-09T10:00:00Z"}"""
         server.enqueue(json("""{"items":[$zone],"nextCursor":null}"""))

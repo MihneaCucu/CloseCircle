@@ -82,8 +82,8 @@ fun AlertsScreen(ui: UiState, vm: AppViewModel, onSettings: () -> Unit) {
                 Text("${inv.by} te-a invitat în grupul „${inv.group}”", Modifier.padding(top = 6.dp), color = c.onDark, fontSize = 17.sp, fontWeight = FontWeight.Bold, lineHeight = 22.sp)
                 Text("Expiră în ${leftText(inv.expiresAt - ui.now)}. Partajarea ta va fi oprită până o activezi.", Modifier.padding(top = 4.dp), color = c.onDarkMuted, fontSize = 13.sp, lineHeight = 18.sp)
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Acceptă", { vm.answerInvite() }, Modifier.weight(1f), container = Color.White, content = Color(0xFF16211F))
-                    PillButton("Refuză", { vm.answerInvite() }, Modifier.weight(1f), container = Color.Transparent, content = c.onDark, border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)))
+                    PillButton("Acceptă", { vm.answerInvite(inv, accept = true) }, Modifier.weight(1f), container = Color.White, content = Color(0xFF16211F))
+                    PillButton("Refuză", { vm.answerInvite(inv, accept = false) }, Modifier.weight(1f), container = Color.Transparent, content = c.onDark, border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)))
                 }
             }
         }
