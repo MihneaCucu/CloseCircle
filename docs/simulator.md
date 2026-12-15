@@ -82,6 +82,22 @@ The backend accepts points recorded only after sharing was switched on and not i
 
 SE-06 (a removed member) and SE-07 (an expired invitation) are not movement scenarios. The verification in SCRUM-27 checks them through the member and invitation routes.
 
+## Verify SE-01 – SE-08 (SCRUM-27, T-19)
+
+`verify` plays every exceptional scenario and checks the expected behaviour through the API:
+
+```sh
+python simulator/sim.py verify              # all eight; SE-01 stays offline for 30 minutes (about 40 minutes in total)
+python simulator/sim.py verify --quick      # development run: SE-01 offline for 2 minutes, a point every 5 s
+python simulator/sim.py verify SE-03 SE-07  # only some of them
+```
+
+The observer is the group's owner, who receives the notifications and looks at the map; the first synthetic member moves. While a scenario plays, `verify` reads the owner's map at named moments of the plan (just before and after a revocation, at the end of an outage, after the late point) and, at the end, the owner's notifications. SE-06 and SE-07 each use a temporary synthetic account: one joins, shares and is removed; the other is invited and tries to accept after the invitation expired.
+
+Each scenario ends as **PASS** (every check holds), **FAIL** or **NOT VERIFIABLE**. The last means the backend is not set up to show the behaviour, and the message says which setting to change: SE-01 needs `CLOSECIRCLE_LOCATION_RECENTFORSECONDS` and an outage longer than that window, SE-05 needs `CLOSECIRCLE_LOCATION_POORACCURACYTHRESHOLDM`, and SE-07 needs an `INVITATION_LIFETIME` of at most 5 minutes. A missing setting therefore never counts as a pass. With `--quick`, start the backend with a window shorter than the 2-minute outage, for example `CLOSECIRCLE_LOCATION_RECENTFORSECONDS=60`; the official run uses CF-17's 300. The command exits with 1 unless every scenario passed.
+
+The results are written to `simulator/.state/results/verify-<time>.md` (and `.json`), with every check, the measured times, the commit and the settings. The rules are in `closecircle_sim/checks.py`; the latest official results are in [scenario-results.md](scenario-results.md).
+
 ## Control routes
 
 | Route | Answer |
@@ -96,4 +112,4 @@ SE-06 (a removed member) and SE-07 (an expired invitation) are not movement scen
 ## Tests
 
 - Backend: `SimulatorIntegrationTest` (the routes, roles, validation, synthetic accounts, one scenario per group, completion, paging) and `SimulatorDisabledTest` (the routes do not exist by default).
-- Simulator: `python -m unittest discover -s simulator/tests -t simulator` covers the geometry, every scenario plan, the runner (against a fake API and clock) and the command line. CI runs it.
+- Simulator: `python -m unittest discover -s simulator/tests -t simulator` covers the geometry, every scenario plan, the runner (against a fake API and clock), the command line, and the SE-01 – SE-08 rules with passing and failing data. CI runs it.

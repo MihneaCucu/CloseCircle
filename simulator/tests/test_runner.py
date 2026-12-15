@@ -99,6 +99,14 @@ class RunnerTest(unittest.TestCase):
                             for e in uploads))
         self.assertTrue(ana.sharing_on, "sharing is switched back on at the end")
 
+    def test_marks_call_the_hook_while_the_scenario_waits_there(self):
+        seen = []
+        clock = FakeClock()
+        plan = scenarios.Plan("TEST", "test", [Mark("a"), Wait(10), Mark("b")])
+        Runner(GROUP, [FakeAccount("Ana")], clock=clock, log=lambda _: None,
+               on_mark=lambda name: seen.append((name, clock.now().second))).run(plan)
+        self.assertEqual([("a", 0), ("b", 10)], seen)
+
     def test_iso_uses_utc_with_milliseconds(self):
         moment = datetime(2026, 12, 14, 22, 0, 0, 123456, tzinfo=timezone(timedelta(hours=2)))
         self.assertEqual("2026-12-14T20:00:00.123Z", iso(moment))

@@ -53,6 +53,11 @@ class CliTest(unittest.TestCase):
         self.assertIn("--center must look like", self.main("setup", "--center", "north")[1])
         self.assertIn("out of range", self.main("setup", "--center", "91,0")[1])
 
+    def test_verify_refuses_unknown_scenarios(self):
+        code, err = self.main("verify", "SE-09")
+        self.assertEqual(1, code)
+        self.assertIn("unknown scenario SE-09", err)
+
     def test_an_unreachable_backend_is_reported_plainly(self):
         code, err = self.main("setup", "--base-url", "http://127.0.0.1:9")
         self.assertEqual(1, code)

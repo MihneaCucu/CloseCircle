@@ -9,7 +9,9 @@ import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import scenarios
+import subprocess
+
+from . import checks, scenarios, verify as verification
 from .api import Account, ApiError, Http, is_local
 from .runner import Runner
 
@@ -31,14 +33,13 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8", errors="replace")
     args = parser().parse_args(argv)
     try:
-        args.command(args)
+        return args.command(args) or 0
     except SimulatorError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     except urllib.error.URLError as error:
         print(f"error: cannot reach the API ({error.reason}). Is the backend running?", file=sys.stderr)
         return 1
-    return 0
 
 
 def parser():
@@ -68,6 +69,13 @@ def parser():
     s.add_argument("--poll", type=float, default=5, help="seconds between checks (default 5)")
     s.add_argument("--once", action="store_true", help="play at most one scenario, then exit")
     s.set_defaults(command=watch)
+
+    s = sub.add_parser("verify", help="run SE-01 – SE-08 and check each expected behaviour through the API (T-19)")
+    s.add_argument("ids", nargs="*", metavar="SE-0n", help="which scenarios (default: all eight)")
+    _play_options(s)
+    s.add_argument("--quick", action="store_true",
+                   help="development run: 2 minutes offline for SE-01 instead of 30 and 5 s between points")
+    s.set_defaults(command=verify)
 
     s = sub.add_parser("stop", help="stop a running scenario")
     s.add_argument("scenario_id")
@@ -177,6 +185,47 @@ def watch(args):
         print("Stopped watching.")
 
 
+def verify(args):
+    ids = [i.upper() for i in args.ids] or list(verification.SE_IDS)
+    unknown = [i for i in ids if i not in verification.SE_IDS]
+    if unknown:
+        raise SimulatorError(f"unknown scenario {', '.join(unknown)}; choose from {', '.join(verification.SE_IDS)}")
+    if args.quick:
+        args.offline = min(args.offline, 120)
+        args.interval = min(args.interval, 5)
+    state, http = _load(args)
+    owner, members = _accounts(state, http)
+    if not members:
+        raise SimulatorError("the setup has no members; run setup with --members 1 or more.")
+    mover = members[0]
+    run = secrets.token_hex(3)
+
+    def play(scenario, on_mark):
+        plan = _plan(args, scenario, state, 1)
+        started = owner.start_scenario(state["groupId"], scenario, [mover.user_id],
+                                       min(MAX_DURATION_S, int(plan.duration_s()) + SLACK_S))
+        return _play(args, state, owner, started, [mover], plan, on_mark)
+
+    def new_account(label):
+        return _new_account(http, f"sim-{run}-{label}-{secrets.token_hex(3)}@{ACCOUNT_DOMAIN}", f"Sim {label}")
+
+    started_at = datetime.now(timezone.utc)
+    results = verification.Verification(owner, mover, state["groupId"], state["zone"], play, new_account).run(ids)
+    meta = {"date": f"{started_at:%Y-%m-%d %H:%M} UTC", "commit": _commit(), "API": state["baseUrl"],
+            "interval": f"{args.interval:g} s", "SE-01 offline": f"{args.offline:g} s", "seed": args.seed}
+    text = verification.render_markdown(results, meta)
+    stamp = f"{started_at:%Y%m%dT%H%M%SZ}"
+    md = args.state.parent / "results" / f"verify-{stamp}.md"
+    md.parent.mkdir(parents=True, exist_ok=True)
+    md.write_text(text + "\n", encoding="utf-8")
+    _save(md.with_suffix(".json"), {"meta": meta, "results": [
+        {"se": r.se, "status": r.status, "checks": r.checks, "measurements": r.measurements,
+         "unverifiable": r.unverifiable} for r in results]})
+    print("\n" + text.split("\n\n")[0])
+    print(f"\nDetails: {md}")
+    return 0 if all(r.status == checks.PASS for r in results) else 1
+
+
 def stop(args):
     state, http = _load(args)
     owner, _ = _accounts(state, http)
@@ -215,7 +264,7 @@ def cleanup(args):
 
 # --- helpers ---
 
-def _play(args, state, owner, scenario, movers, plan):
+def _play(args, state, owner, scenario, movers, plan, on_mark=None):
     scenario_id = scenario["scenarioId"]
     last = {"checked": None, "running": True}
 
@@ -231,7 +280,7 @@ def _play(args, state, owner, scenario, movers, plan):
         settings = mover.sharing(state["groupId"])
         if not settings.get("sharingEnabled") or not settings.get("shareLiveLocation") or settings.get("expiresAt"):
             mover.share(state["groupId"])
-    runner = Runner(state["groupId"], movers, should_continue=still_running)
+    runner = Runner(state["groupId"], movers, should_continue=still_running, on_mark=on_mark)
     try:
         report = runner.run(plan)
     finally:
@@ -243,6 +292,7 @@ def _play(args, state, owner, scenario, movers, plan):
     path = args.state.parent / "runs" / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{plan.scenario}.json"
     _save(path, report)
     print(f"{'Stopped early' if report['stoppedEarly'] else 'Done'}. Run report: {path}")
+    return report
 
 
 def _plan(args, scenario, state, movers):
@@ -250,6 +300,18 @@ def _plan(args, scenario, state, movers):
     rng = random.Random(args.seed)
     return scenarios.build(scenario, scenarios.Zone(zone["latitude"], zone["longitude"], zone["radiusM"]), movers,
                            rng, interval_s=args.interval, offline_s=args.offline, walk_s=args.walk)
+
+
+def _commit():
+    """The checked-out commit, for the results, marked when the working tree has changes; empty without Git."""
+    def git(*command):
+        return subprocess.run(["git", *command], capture_output=True, text=True,
+                              cwd=Path(__file__).resolve().parent, timeout=5).stdout.strip()
+    try:
+        commit = git("rev-parse", "--short", "HEAD")
+        return commit + (" with uncommitted changes" if commit and git("status", "--porcelain") else "")
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def _new_account(http, email, display_name):
