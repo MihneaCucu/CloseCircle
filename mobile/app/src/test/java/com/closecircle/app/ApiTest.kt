@@ -178,6 +178,34 @@ class ApiTest {
     }
 
     @Test
+    fun membersUseTheRoutesAndShapesOfTheBackend() = runBlocking {
+        server.enqueue(json("""{"userId":"u1","email":"ana@b.ro","displayName":"Ana","createdAt":"2026-12-01T09:00:00Z"}"""))
+        server.enqueue(json("""{"items":[{"userId":"u1","displayName":"Ana","role":"OWNER","joinedAt":"2026-12-01T09:00:00Z"}],"nextCursor":null}"""))
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(json("""{"type":"x","title":"Owner cannot leave","status":409,"code":"OWNER_CANNOT_LEAVE"}""", 409))
+
+        assertEquals("u1", api.me().userId)
+        assertEquals("/api/v1/users/me", server.takeRequest().path)
+
+        val member = api.groupMembers("g1").single()
+        assertEquals("OWNER", member.role)
+        assertEquals("/api/v1/groups/g1/members?limit=100", server.takeRequest().path)
+
+        api.removeMember("g1", "u3")
+        val delete = server.takeRequest()
+        assertEquals("DELETE", delete.method)
+        assertEquals("/api/v1/groups/g1/members/u3", delete.path)
+
+        try {
+            api.removeMember("g1", "u1")
+            fail("expected an exception")
+        } catch (e: ApiException) {
+            assertEquals(409, e.status)
+            assertEquals("OWNER_CANNOT_LEAVE", e.code)
+        }
+    }
+
+    @Test
     fun answeringAnInvitationUsesTheRoutesOfTheBackend() = runBlocking {
         server.enqueue(json("""{"groupId":"g9","userId":"u1","role":"MEMBER","joinedAt":"2026-12-14T09:00:00Z"}"""))
         server.enqueue(MockResponse().setResponseCode(204))
