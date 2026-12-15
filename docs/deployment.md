@@ -66,6 +66,8 @@ npm install
 VITE_API_BASE_URL=http://localhost:8080 npm run dev
 ```
 
+To run the development simulator against this local API, start it with `SIMULATOR_ENABLED=true` and the other settings listed in [simulator.md](simulator.md#run-it-locally). Never set `SIMULATOR_ENABLED` on Render. `INVITATION_LIFETIME` (default `72h`) sets how long invitations can be answered.
+
 For local dashboard health checks, add the exact local dashboard origin to `CORS_ALLOWED_ORIGINS` (default `http://localhost:5173`). Never copy local credentials into Render.
 
 ## Initial Render deployment

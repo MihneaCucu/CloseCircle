@@ -1,6 +1,6 @@
 # CloseCircle REST API contract
 
-**Status:** Draft v0.1 — proposed for review under SCRUM-42. Android, React, simulator, and backend owners must review the open decisions before client implementation. The `dev` baseline includes infrastructure health/info, latest-member-location reads and own-location uploads, with optional freshness/accuracy metadata. PRs #1-5 were reviewed and merged on 15 November 2026. The SCRUM-15 per-group sharing settings routes (`GET`/`PUT`/`DELETE /api/v1/groups/{groupId}/me/sharing` and `GET /api/v1/users/me/sharing`, SCRUM-15/16/17/18) are implemented on their feature branch. SCRUM-41 adds account registration and login (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`) and `GET /api/v1/users/me`; SCRUM-11 adds group creation and listing (`POST /api/v1/groups`, `GET /api/v1/groups`). SCRUM-12 adds invitations (`POST`/`GET /api/v1/groups/{groupId}/invitations` and `GET /api/v1/invitations`); SCRUM-13 adds answering them (`POST /api/v1/invitations/{invitationId}/accept` and `/decline`). SCRUM-14 adds the member list and leaving/removing (`GET /api/v1/groups/{groupId}/members`, `DELETE /api/v1/groups/{groupId}/members/{userId}`). SCRUM-23 (T-12) adds zone management (`GET`/`POST /api/v1/groups/{groupId}/zones`, `PATCH`/`DELETE /api/v1/groups/{groupId}/zones/{zoneId}`). SCRUM-24 (T-13) adds arrival/departure notifications (`GET /api/v1/notifications`, `PATCH /api/v1/notifications/{notificationId}`). Other business routes remain proposals until their owners integrate them.
+**Status:** Draft v0.1 — proposed for review under SCRUM-42. Android, React, simulator, and backend owners must review the open decisions before client implementation. The `dev` baseline includes infrastructure health/info, latest-member-location reads and own-location uploads, with optional freshness/accuracy metadata. PRs #1-5 were reviewed and merged on 15 November 2026. The SCRUM-15 per-group sharing settings routes (`GET`/`PUT`/`DELETE /api/v1/groups/{groupId}/me/sharing` and `GET /api/v1/users/me/sharing`, SCRUM-15/16/17/18) are implemented on their feature branch. SCRUM-41 adds account registration and login (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`) and `GET /api/v1/users/me`; SCRUM-11 adds group creation and listing (`POST /api/v1/groups`, `GET /api/v1/groups`). SCRUM-12 adds invitations (`POST`/`GET /api/v1/groups/{groupId}/invitations` and `GET /api/v1/invitations`); SCRUM-13 adds answering them (`POST /api/v1/invitations/{invitationId}/accept` and `/decline`). SCRUM-14 adds the member list and leaving/removing (`GET /api/v1/groups/{groupId}/members`, `DELETE /api/v1/groups/{groupId}/members/{userId}`). SCRUM-23 (T-12) adds zone management (`GET`/`POST /api/v1/groups/{groupId}/zones`, `PATCH`/`DELETE /api/v1/groups/{groupId}/zones/{zoneId}`). SCRUM-24 (T-13) adds arrival/departure notifications (`GET /api/v1/notifications`, `PATCH /api/v1/notifications/{notificationId}`). SCRUM-26 (T-06) adds the development simulator's control routes (`/api/v1/admin/simulator/scenarios`, off unless `SIMULATOR_ENABLED=true`; see [simulator.md](simulator.md)). Other business routes remain proposals until their owners integrate them.
 
 For the merged SCRUM-19/20/21/22/43 location backend, use the [machine-readable integration contract](contracts/README.md). It records tested read/upload behavior, including configurable metadata, offset timestamp normalization, conservative consent checks and idempotent retries. It is a review draft; these routes are implemented in this checkout, while deployed availability and client acceptance must be checked separately. Its feature details take precedence over older location proposals below for integration testing, without implying team approval.
 
@@ -52,7 +52,7 @@ Group roles use the persisted values `OWNER`, `ADMIN`, and `MEMBER`. The API mus
 | Upload own location | Yes | Yes | Yes |
 | Read member locations | Yes | Yes | Yes, subject to each member's sharing settings |
 | Create, update, or delete zones | Yes | Yes | No |
-| Operate the development simulator | Yes | Yes | No; demo-only and subject to T-06/T-25 review |
+| Operate the development simulator | Yes | Yes | No (`403`); routes exist only with `SIMULATOR_ENABLED=true` (SCRUM-26) |
 
 The proposed generic page envelope is:
 
@@ -115,10 +115,11 @@ All other current backend routes require a valid Bearer JWT. The business routes
 | `GET /notifications` | User JWT | User | `unreadOnly`, `limit`, `cursor` | `200 Page<Notification>` |
 | `PATCH /notifications/{notificationId}` | User JWT | User | UUID; `MarkNotificationReadRequest` | `200 Notification` |
 | `POST /admin/simulator/scenarios` | Owner or Admin | Simulator, Admin | `StartScenarioRequest` | `201 Scenario` |
+| `GET /admin/simulator/scenarios` | Owner or Admin | Simulator, Admin | required UUID `groupId`; optional `status`, `limit`, `cursor` | `200 Page<Scenario>` |
 | `GET /admin/simulator/scenarios/{scenarioId}` | Owner or Admin | Simulator, Admin | UUID `scenarioId` | `200 Scenario` |
 | `POST /admin/simulator/scenarios/{scenarioId}/stop` | Owner or Admin | Simulator, Admin | UUID `scenarioId` | `204` |
 
-The simulator routes are proposals, not an authorization bypass. They must be disabled outside the agreed development/demo environment, must emit only synthetic coordinates, and must not allow a client to impersonate a real account. If the team chooses to keep simulation entirely local, remove these routes before implementation.
+The simulator routes (implemented in SCRUM-26) are not an authorization bypass. They exist only when `SIMULATOR_ENABLED=true`, which production never sets; the backend only records scenarios and never writes a location. The local simulator moves only its own synthetic accounts, signed in as each of them, through the normal upload route.
 
 ## 4. JSON schemas and validation
 
@@ -279,7 +280,7 @@ The earlier proposal, `POST /invitations/accept` with a one-time `{"token": ...}
 
 **Implemented in SCRUM-12 (in-app delivery):**
 
-- `POST /groups/{groupId}/invitations` is allowed for `OWNER` and `ADMIN` (`403 INSUFFICIENT_ROLE` for `MEMBER`; `404 GROUP_NOT_FOUND` for non-members and unknown groups alike). The email is trimmed and validated; it does not need an account yet, and the response is the same either way. Invitations last 7 days and start as `PENDING`. The raw token is generated and only its SHA-256 hash is stored; it is never returned while the delivery channel is undecided.
+- `POST /groups/{groupId}/invitations` is allowed for `OWNER` and `ADMIN` (`403 INSUFFICIENT_ROLE` for `MEMBER`; `404 GROUP_NOT_FOUND` for non-members and unknown groups alike). The email is trimmed and validated; it does not need an account yet, and the response is the same either way. Invitations last 72 hours (CF-02) and start as `PENDING`; the lifetime is configurable with `INVITATION_LIFETIME` (Spring duration, e.g. `2m` for a local simulation of SE-07). The server stores only the SHA-256 hash of the invitation code. It sends the code and the actual expiry by email when mail delivery is configured. API responses omit the code.
 - Conflicts return `409`: `ALREADY_MEMBER` when a member of the group already uses that email, `INVITATION_ALREADY_PENDING` when that email already has a pending invitation to the group (case-insensitive, also enforced by a database index).
 - `GET /groups/{groupId}/invitations` (`OWNER`/`ADMIN`) returns `Page<Invitation>` newest first. A `PENDING` invitation past `expiresAt` is reported as `EXPIRED`.
 - `GET /invitations` is how the invitee receives invitations: it returns pending, unexpired invitations addressed to the caller's account email (case-insensitive) for groups they are not already in, newest first. `ReceivedInvitation` is `{invitationId, groupId, groupName, invitedBy: {userId, displayName}, status, createdAt, expiresAt}`; the inviter's email is not exposed.
@@ -454,7 +455,7 @@ Precise coordinates, location payloads, authorization headers, and invitation to
 
 ### Simulator
 
-`POST /admin/simulator/scenarios` request and response proposal:
+**Implemented in SCRUM-26 (T-06)**; how to run it is in [simulator.md](simulator.md). `POST /admin/simulator/scenarios` request and response:
 
 ```json
 {
@@ -470,13 +471,20 @@ Precise coordinates, location payloads, authorization headers, and invitation to
   "scenarioId": "04e6e20f-d5a3-46df-8e46-124418ab3b1d",
   "groupId": "2c76b551-b127-49b7-bfe7-9606f1e35da2",
   "scenario": "DELAYED_UPDATES",
+  "members": ["3f91d50d-98ab-4f20-b450-5f3311b28b81"],
   "status": "RUNNING",
   "startedAt": "2026-10-25T10:45:00Z",
-  "endsAt": "2026-10-25T10:47:00Z"
+  "endsAt": "2026-10-25T10:47:00Z",
+  "stoppedAt": null
 }
 ```
 
-Allowed scenarios and controls are provisional. A simulator must use synthetic accounts and locations, have a short maximum duration, and be disabled in production. `GET` returns the same scenario object; `POST .../{scenarioId}/stop` returns `204`. The simulator must never accept a client-supplied identity as authority to write a real member's location.
+- The routes exist only when `SIMULATOR_ENABLED=true`; otherwise every one of them answers `404`. All need the `OWNER` or `ADMIN` role in the scenario's group (`403 INSUFFICIENT_ROLE` for a `MEMBER`). An outsider gets `404 GROUP_NOT_FOUND` on start and list, and `404 SCENARIO_NOT_FOUND` on a scenario, as for one that does not exist.
+- `scenario` is one of `WALK`, `ZONE_CROSSING`, `BORDER_OSCILLATION`, `POOR_ACCURACY`, `CONNECTION_LOSS`, `DELAYED_UPDATES`, `REVOCATION`, `TEMPORARY_EXPIRY`. `members` holds 1–10 distinct user IDs; `durationSeconds` is a whole number from 10 to 3600. Every field is required and unknown fields are refused (`400 VALIDATION_ERROR`, one entry per field).
+- Every member must be in the group (`NOT_A_MEMBER`) and use a synthetic account, with an email at the configured domain, `example.invalid` by default (`NOT_SYNTHETIC`). Both are field errors of `400 VALIDATION_ERROR` on `members[i]`.
+- A group runs one scenario at a time: starting another while one is running returns `409 SCENARIO_ALREADY_RUNNING`.
+- `status` is `RUNNING`, `STOPPED`, or `COMPLETED` once `endsAt` has passed. `stoppedAt` is always present, `null` unless the scenario was stopped. `POST .../{scenarioId}/stop` returns `204` and is idempotent; a completed scenario stays `COMPLETED`.
+- `GET /admin/simulator/scenarios?groupId=…` lists the group's scenarios newest first with the standard `limit`/`cursor` paging; `status` filters by one status (`400 INVALID_PARAMETER` for an unknown one). The simulator polls it with `status=RUNNING`.
 
 ### Freshness metadata (SCRUM-20 merged backend)
 
@@ -582,9 +590,10 @@ Clients should retry idempotent reads on transient `503`/network errors with bou
 
 ### Run a demo scenario
 
-1. An authorized demo operator starts a short scenario through `/admin/simulator/scenarios`.
-2. The simulator reports state through `GET`; stop is idempotently requested through `POST .../{scenarioId}/stop`.
-3. Only synthetic data is generated, and these endpoints are unavailable outside the configured demo environment.
+1. The local simulator creates synthetic accounts, a group and a zone through the normal routes (`python simulator/sim.py setup`).
+2. An owner or admin starts a short scenario through `POST /admin/simulator/scenarios` (the simulator's `start` command, or later the dashboard).
+3. The simulator finds it with `GET /admin/simulator/scenarios?status=RUNNING`, uploads the synthetic members' points through `POST /groups/{groupId}/locations`, and checks `GET .../{scenarioId}` while it plays; `POST .../{scenarioId}/stop` ends it.
+4. Only synthetic data is generated, and these endpoints are unavailable unless `SIMULATOR_ENABLED=true`.
 
 ## 8. Persistence boundary
 
@@ -618,7 +627,7 @@ Sensitive-data rules apply end to end: do not log request bodies, Authorization 
 | Low-accuracy indicator (SCRUM-22) | `accuracyM` is nullable and measured in metres; choose and document a configurable threshold, handling for unknown accuracy, and its visual presentation. Larger reported uncertainty means lower accuracy. | Android, product, backend | Low-accuracy marker |
 | Zone events | Circular zones only; detection state, hysteresis, deduplication, offline delivery handled by functional tasks | Backend, Android | Zone event processing |
 | Notification types and retention | `ZONE_ENTRY` example only; registry, retention and push delivery are separate decisions | Product, backend, Android | Notifications |
-| Simulator behavior | Demo-only scenarios; scenario names, member selection and operational controls TBD | T-06 owner, T-25 owner, backend | Simulator endpoints |
+| Simulator behavior | **Implemented in SCRUM-26:** local Python simulator plus backend start/stop routes, off unless `SIMULATOR_ENABLED=true`; 8 scenario names; synthetic `example.invalid` members only; one scenario per group, 10–3600 s. Dashboard controls are left to T-25 | T-25 owner (dashboard) | — |
 | Pagination and rate limits | Opaque cursor, default 50/max 100; per-route throttles and payload caps TBD | Backend, clients | Collection endpoints |
 
 The endpoint catalogue and examples are a concrete review draft, not team approval. The task can be drafted now; its Definition of Done still requires the Android, React, and backend owners to review and agree on the unresolved behavior.
