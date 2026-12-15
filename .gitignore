@@ -38,3 +38,4 @@ node_modules/
 
 # Local state of infra/test-zone-notifications.ps1
 infra/.test-zone-notifications.json
+google-services.json

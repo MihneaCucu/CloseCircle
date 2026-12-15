@@ -152,3 +152,9 @@ data class NotificationDto(
 /** No default value on purpose: the client's Json leaves out fields that hold their default, which would send `{}`. */
 @Serializable
 data class MarkReadRequest(val read: Boolean)
+
+@Serializable
+data class CodeRequest(val code: String)
+
+@Serializable
+data class DeviceTokenRequest(val fcmToken: String)

@@ -120,6 +120,23 @@ On Oct 24, 2026, this logical export/restore procedure was rehearsed with Postgr
 - Neon Free limits can change. As of Oct 24, 2026, Neon documents 100 CU-hours and 1 GB database storage per Free project; monitor current project quotas, egress, compute use, and restore window in the console. Neon can scale idle compute to zero, adding connection/startup delay.
 - This small API uses synchronous request processing only. Do not assume scheduled or continuous background work will run reliably on Render Free.
 
+
+## Push notifications and invitation emails (optional)
+
+Both features are off until their variables are set; the API starts and every test passes without them. Set these in Render's environment settings (never commit them). All are optional.
+
+| Variable | Purpose |
+| --- | --- |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | The whole service-account JSON of the Firebase project (Project settings > Service accounts > Generate new private key), pasted as one value. Enables FCM push. |
+| `MAIL_HOST` | SMTP server host. Email is disabled when empty. |
+| `MAIL_PORT` | SMTP port, default `587` (STARTTLS). |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | SMTP login (for providers that use an API key, the key is the password). |
+| `MAIL_FROM` | Sender address, for example `CloseCircle <no-reply@your-domain>`. Must be allowed by the provider; email is disabled when empty. |
+| `PUBLIC_BASE_URL` | Public URL of the API, default `https://closecircle-api.onrender.com`. The email link is `PUBLIC_BASE_URL/invite?code=...`, which redirects to the app. |
+| `MAIL_SMTP_AUTH`, `MAIL_SMTP_STARTTLS` | Default `true`; set to `false` only for a local test server. |
+
+Android: put the Firebase `google-services.json` (Android app id `com.closecircle.app`) at `mobile/app/google-services.json`. The file is git-ignored; without it the app builds and runs, push is simply off and the 30-second polling keeps working. Log lines never contain tokens, codes, emails' text or credentials.
+
 ## GitHub Actions deployment
 
 The workflow in `.github/workflows/ci-deploy.yml` runs on pull requests and pushes to `dev` or `main`. It verifies the Maven backend, builds its Docker image, and builds the React dashboard. Pull requests stop after verification. A push sends the verified GitHub SHA to both Render deploy hooks only after the build checks pass. The workflow waits until the API reports that SHA at `/actuator/info` and `/actuator/health` is `UP`. It then checks that the dashboard serves the CloseCircle welcome page and its JavaScript asset over HTTPS.

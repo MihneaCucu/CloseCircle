@@ -56,6 +56,7 @@ public class SecurityConfig {
                         // Spring forwards unhandled errors to /error. Without this, an anonymous caller
                         // would get an empty 401 instead of the real error status.
                         .requestMatchers("/error").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/invite").permitAll()
                         .anyRequest().authenticated())
                 // Used both for rejected tokens and for requests that send no token at all.
                 .oauth2ResourceServer(oauth2 -> oauth2

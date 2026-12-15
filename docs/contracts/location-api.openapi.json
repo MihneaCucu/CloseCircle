@@ -407,6 +407,170 @@
           }
         }
       }
+    },
+    "/api/v1/devices": {
+      "post": {
+        "operationId": "registerDevice",
+        "tags": [
+          "Push"
+        ],
+        "summary": "Register or move this device's FCM token to the caller",
+        "description": "Idempotent. A token already registered to another account (shared phone) moves to the caller. Push is best effort; clients keep polling GET /notifications.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceTokenRequest"
+              },
+              "example": {
+                "fcmToken": "fcm-registration-token-from-firebase-messaging"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Registered."
+          },
+          "400": {
+            "description": "VALIDATION_ERROR.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/unregister": {
+      "post": {
+        "operationId": "unregisterDevice",
+        "tags": [
+          "Push"
+        ],
+        "summary": "Forget this device's FCM token (on logout)",
+        "description": "Idempotent. Only the caller's own registration is removed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceTokenRequest"
+              },
+              "example": {
+                "fcmToken": "fcm-registration-token-from-firebase-messaging"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Removed, or was not registered."
+          },
+          "400": {
+            "description": "VALIDATION_ERROR.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invitations/redeem": {
+      "post": {
+        "operationId": "redeemInvitationCode",
+        "tags": [
+          "Invitations"
+        ],
+        "summary": "Join a group with the code from the invitation email",
+        "description": "Same rules as accepting by ID: the invitation must have been sent to the caller's account email. Another account's code and an unknown code both return 404 INVITATION_NOT_FOUND.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemInvitationRequest"
+              },
+              "example": {
+                "code": "K7M2Q-9XH4T"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Joined as MEMBER; body is the Membership object."
+          },
+          "400": {
+            "description": "VALIDATION_ERROR.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "INVITATION_NOT_FOUND.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "INVITATION_EXPIRED, INVITATION_NOT_PENDING or ALREADY_MEMBER.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -652,6 +816,34 @@
           "code"
         ],
         "description": "Controller-generated application/problem+json. Security-filter 401 responses can be empty; do not require this object for every authentication failure."
+      },
+      "DeviceTokenRequest": {
+        "type": "object",
+        "properties": {
+          "fcmToken": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "fcmToken"
+        ],
+        "description": "The device's Firebase Cloud Messaging registration token. The owner is always the caller; the token is never returned or logged."
+      },
+      "RedeemInvitationRequest": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "The code from the invitation email, e.g. K7M2Q-9XH4T. Case, spaces and dashes are ignored."
+          }
+        },
+        "required": [
+          "code"
+        ]
       }
     }
   }

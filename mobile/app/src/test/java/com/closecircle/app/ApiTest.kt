@@ -232,6 +232,19 @@ class ApiTest {
     }
 
     @Test
+    fun deviceAndInvitationCodeRoutes() = runBlocking {
+        val api = HttpCloseCircleApi(ApiClient(server.url("/").toString(), token = { "t" }))
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(204)) }
+        api.registerDevice("fcm-1")
+        api.unregisterDevice("fcm-1")
+        api.redeemInvitation("K7M2Q-9XH4T")
+        val sent = List(3) { server.takeRequest() }
+        assertEquals(listOf("/api/v1/devices", "/api/v1/devices/unregister", "/api/v1/invitations/redeem"), sent.map { it.path })
+        assertEquals("""{"fcmToken":"fcm-1"}""", sent[0].body.readUtf8())
+        assertEquals("""{"code":"K7M2Q-9XH4T"}""", sent[2].body.readUtf8())
+    }
+
+    @Test
     fun zonesUseTheRoutesAndShapesOfTheBackend() = runBlocking {
         val zone = """{"zoneId":"z1","groupId":"g1","name":"Acasă","center":{"latitude":44.4268,"longitude":26.1025},"radiusM":150,"enabled":true,"createdBy":"u1","createdAt":"2026-12-09T10:00:00Z"}"""
         server.enqueue(json("""{"items":[$zone],"nextCursor":null}"""))

@@ -57,10 +57,64 @@ class AppViewModelTest {
 
     private val shown = mutableListOf<List<AlertItem>>()
 
+    private var pushToken: String? = "tok-123"
+
     private fun vm() = AppViewModel(
         api, AppRepository(api), Session(store), UserPrefs(prefsStore), clock = { NOW }, pollMs = null,
-        notifier = AlertNotifier { shown += it },
+        notifier = AlertNotifier { shown += it }, pushToken = { pushToken },
     )
+
+    @Test
+    fun signingInRegistersThePhoneForPushAndSigningOutRemovesIt() {
+        val v = signedIn()
+        assertTrue("registerDevice tok-123" in api.calls)
+
+        v.signOut()
+        // Removed before the session token is dropped, so the request is still authorized.
+        assertTrue(api.calls.indexOf("unregisterDevice tok-123") > api.calls.indexOf("registerDevice tok-123"))
+        assertEquals(Auth.SignedOut(), v.ui.value.auth)
+    }
+
+    @Test
+    fun withoutAPushTokenOrWhenRegistrationFailsTheAppStillWorks() {
+        pushToken = null
+        signedIn()
+        assertTrue(api.calls.none { it.startsWith("registerDevice") })
+
+        pushToken = "tok-123"
+        api.failNext = ApiException(0, null)
+        val v = vm()
+        v.signOut() // unregister fails: sign-out still completes
+        assertEquals(Auth.SignedOut(), v.ui.value.auth)
+    }
+
+    @Test
+    fun anInvitationCodeJoinsTheGroupAndExplainsWhyItFailed() {
+        val v = signedIn()
+        v.openInvite("k7m2q-9xh4t")
+        assertTrue(v.ui.value.openAlerts)
+        assertEquals("k7m2q-9xh4t", v.ui.value.inviteCode)
+
+        v.redeemInvite()
+        assertTrue("redeem k7m2q-9xh4t" in api.calls)
+        assertEquals("", v.ui.value.inviteCode)
+        assertEquals("Te-ai alăturat grupului", v.ui.value.toast)
+
+        v.setInviteCode("ZZZZZ-ZZZZZ")
+        api.failNext = ApiException(404, "INVITATION_NOT_FOUND")
+        v.redeemInvite()
+        assertEquals("Cod greșit sau trimis către alt email.", v.ui.value.toast)
+        api.failNext = ApiException(409, "ALREADY_MEMBER")
+        v.redeemInvite()
+        assertEquals("Ești deja membru al grupului.", v.ui.value.toast)
+        api.failNext = ApiException(409, "INVITATION_EXPIRED")
+        v.redeemInvite()
+        assertEquals("Invitația a expirat. Cere una nouă.", v.ui.value.toast)
+
+        v.setInviteCode(" ")
+        v.redeemInvite()
+        assertEquals("Introdu codul din email.", v.ui.value.toast)
+    }
 
     private fun signedIn(): AppViewModel {
         store.token = "saved"
