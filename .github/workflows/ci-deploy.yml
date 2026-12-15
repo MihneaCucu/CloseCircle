@@ -30,7 +30,7 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
 
-      - name: Verify Spring Boot backend
+      - name: Verify Spring Boot backend (JUnit 5 + JaCoCo line coverage gate of 80%)
         run: mvn -B -ntp -f backend/pom.xml verify
 
       - name: Install PostgreSQL tools
@@ -94,7 +94,7 @@ jobs:
 
   deploy:
     name: Deploy and verify Render services
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 30

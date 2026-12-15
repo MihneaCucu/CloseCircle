@@ -122,7 +122,7 @@ On Oct 24, 2026, this logical export/restore procedure was rehearsed with Postgr
 
 ## GitHub Actions deployment
 
-The workflow in `.github/workflows/ci-deploy.yml` runs on pull requests and pushes to `dev` or `main`. It verifies the Maven backend, builds its Docker image, and builds the React dashboard. Pull requests stop after verification. A push sends the verified GitHub SHA to both Render deploy hooks only after the build checks pass. The workflow waits until the API reports that SHA at `/actuator/info` and `/actuator/health` is `UP`. It then checks that the dashboard serves the CloseCircle welcome page and its JavaScript asset over HTTPS.
+The workflow in `.github/workflows/ci-deploy.yml` runs on pull requests and pushes to `dev` or `main`. It verifies the Maven backend, builds its Docker image, and builds the React dashboard. The Maven step runs the JUnit 5 tests and fails below 80% JaCoCo line coverage; `android.yml` covers the Android build and its own coverage gate. Mark these checks as required in the branch protection rule so a failing one blocks the merge. Pull requests and pushes to `dev` stop after verification; only a push to `main` deploys. That push sends the verified GitHub SHA to both Render deploy hooks only after the build checks pass. The workflow waits until the API reports that SHA at `/actuator/info` and `/actuator/health` is `UP`. It then checks that the dashboard serves the CloseCircle welcome page and its JavaScript asset over HTTPS.
 
 Create one Render deploy hook for each service from that service's Settings page. In GitHub, open **Settings → Secrets and variables → Actions** and add these repository secrets:
 
