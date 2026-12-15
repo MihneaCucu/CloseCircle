@@ -229,7 +229,7 @@ Rows are deleted when a zone's center, radius or `enabled` flag changes, so the 
 
 ### `simulator_scenarios`
 
-Added by `V8__simulator_scenarios.sql` (SCRUM-26). One row per scenario of the development simulator ([simulator.md](simulator.md)). The backend only records the scenario and whether it should still run; the simulator sends locations through the normal upload route.
+Added by `V9__simulator_scenarios.sql` (SCRUM-26). One row per scenario of the development simulator ([simulator.md](simulator.md)). The backend only records the scenario and whether it should still run; the simulator sends locations through the normal upload route.
 
 | Column | Type | Rules / purpose |
 | --- | --- | --- |
