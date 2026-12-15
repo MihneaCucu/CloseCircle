@@ -4,30 +4,45 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.util.Base64;
 import java.util.HexFormat;
 
 /**
- * One-time invitation tokens. The database keeps only a SHA-256 hash ({@code token_hash}, required
- * and unique). How a raw token reaches the invitee (email, link) is still an open team decision, so
- * for now it is never returned; the in-app flow identifies invitations by ID instead.
+ * Invitation codes, e.g. {@code K7M2Q-9XH4T}: 10 characters, easy to read out or type. The database keeps only a
+ * SHA-256 hash ({@code token_hash}, required and unique); the raw code exists only in the invitation email.
+ * A code alone joins nobody: redeeming also needs a signed-in account with the invited email address, so 50 bits
+ * are plenty and a leaked code is useless to anyone else.
  */
 final class InvitationTokens {
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** No 0/O/1/I/L: nothing to mix up when typing from an email. */
+    private static final String ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    static final int CODE_LENGTH = 10;
 
     private InvitationTokens() {
     }
 
-    /** 256 random bits, URL-safe. */
+    /** The raw code, 10 characters of {@link #ALPHABET}. */
     static String newToken() {
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        var code = new StringBuilder(CODE_LENGTH);
+        for (int i = 0; i < CODE_LENGTH; i++) {
+            code.append(ALPHABET.charAt(RANDOM.nextInt(ALPHABET.length())));
+        }
+        return code.toString();
+    }
+
+    /** What the person types or taps: upper case, no spaces or dashes ({@code k7m2q-9xh4t} is the same code). */
+    static String normalize(String code) {
+        return code == null ? "" : code.replaceAll("[\\s-]", "").toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** {@code K7M2Q9XH4T} shown as {@code K7M2Q-9XH4T}. */
+    static String display(String token) {
+        return token.substring(0, CODE_LENGTH / 2) + "-" + token.substring(CODE_LENGTH / 2);
     }
 
     /**
-     * A plain SHA-256 is enough here, unlike for passwords: the token is 256 random bits, so it can't be
-     * guessed or brute-forced. A deterministic hash also lets a future accept-by-token flow look it up.
+     * A deterministic SHA-256 (no salt, unlike passwords) is used so the invitation can be found by its code;
+     * the code is useless without the invited account, see the class comment. 
      */
     static String hash(String token) {
         try {

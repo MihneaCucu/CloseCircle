@@ -32,6 +32,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openAlertsIfAsked(intent: Intent?) {
+        intent?.data?.takeIf { it.scheme == "closecircle" && it.host == "invite" }?.getQueryParameter("code")?.let {
+            intent.data = null
+            vm.openInvite(it)
+        }
         if (intent?.getBooleanExtra(SystemAlertNotifier.EXTRA_OPEN_ALERTS, false) == true) {
             intent.removeExtra(SystemAlertNotifier.EXTRA_OPEN_ALERTS)
             vm.openAlerts()

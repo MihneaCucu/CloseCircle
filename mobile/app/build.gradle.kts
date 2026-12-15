@@ -8,6 +8,10 @@ plugins {
     jacoco
 }
 
+// Push needs the Firebase config file, which is never committed (see docs/deployment.md). Without it the app
+// still builds and runs: push is simply off and the 30-second polling stays the only source of alerts.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
 // Debug builds talk to a backend on the development machine; the emulator reaches it at 10.0.2.2.
 // Override with: ./gradlew assembleDebug -PapiBaseUrl=http://10.0.2.2:8081/
 val debugApiBaseUrl = providers.gradleProperty("apiBaseUrl").getOrElse("http://10.0.2.2:8080/")
@@ -70,6 +74,8 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     implementation(libs.maplibre)
     debugImplementation(libs.androidx.compose.ui.tooling)
 

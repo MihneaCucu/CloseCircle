@@ -1,7 +1,14 @@
 package com.closecircle.api.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.hasSize;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -18,11 +25,95 @@ import com.closecircle.api.PostgresIntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import com.google.firebase.messaging.FirebaseMessaging;
+import com.google.firebase.messaging.FirebaseMessagingException;
+import com.google.firebase.messaging.Message;
+import com.google.firebase.messaging.MessagingErrorCode;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** SCRUM-24 (T-13) acceptance criteria, checked through the HTTP API against a real database. */
 class ZoneNotificationIntegrationTest extends PostgresIntegrationTest {
+    @MockitoBean
+    private FirebaseMessaging fcm;
+
+    private static final String OWNER_TOKEN = "owner-device-token-0123456789";
+
+    // --- Push (FCM): sent after the notification is stored, only to registered devices ---
+
+    @Test
+    void enteringTheZonePushesToRegisteredDevicesOnly() throws Exception {
+        registerDevice(owner, OWNER_TOKEN); // Mihai has no device registered
+        upload(ana, AWAY_LAT, HOME_LON);
+        upload(ana, AWAY_LAT, HOME_LON);
+        upload(ana, HOME_LAT, HOME_LON);
+        upload(ana, HOME_LAT, HOME_LON);
+
+        var sent = ArgumentCaptor.forClass(Message.class);
+        verify(fcm, timeout(5000)).send(sent.capture());
+        assertThat(sent.getAllValues()).hasSize(1);
+        assertThat(sent.getValue()).extracting("token").isEqualTo(OWNER_TOKEN);
+        assertThat(sent.getValue()).extracting("data").asString()
+                .contains(notificationsOf(owner).get(0).get("notificationId").asText())
+                .contains("Ana a ajuns la Acasă");
+    }
+
+    @Test
+    void aDeadTokenIsForgottenAndAFailingSendDoesNotBreakTheUpload() throws Exception {
+        registerDevice(owner, OWNER_TOKEN);
+        registerDevice(mihai, "mihai-device-token-0123456789");
+        FirebaseMessagingException dead = mock(FirebaseMessagingException.class);
+        when(dead.getMessagingErrorCode()).thenReturn(MessagingErrorCode.UNREGISTERED);
+        FirebaseMessagingException other = mock(FirebaseMessagingException.class);
+        when(other.getMessagingErrorCode()).thenReturn(MessagingErrorCode.INTERNAL);
+        when(fcm.send(any(Message.class))).thenThrow(dead).thenThrow(other);
+
+        upload(ana, AWAY_LAT, HOME_LON);
+        upload(ana, AWAY_LAT, HOME_LON);
+        upload(ana, HOME_LAT, HOME_LON);
+        upload(ana, HOME_LAT, HOME_LON);
+
+        verify(fcm, timeout(5000).times(2)).send(any(Message.class));
+        await().atMost(5, SECONDS).untilAsserted(() -> assertThat(
+                jdbc.queryForObject("SELECT count(*) FROM device_tokens WHERE user_id IN (?, ?)", Long.class, owner.id(), mihai.id())).isEqualTo(1));
+        assertThat(notificationsOf(owner)).hasSize(1); // stored regardless
+    }
+
+    @Test
+    void deviceTokensAreRegisteredPerCallerAndCanBeRemoved() throws Exception {
+        registerDevice(owner, OWNER_TOKEN);
+        registerDevice(owner, OWNER_TOKEN); // idempotent
+        registerDevice(mihai, OWNER_TOKEN); // the phone changed hands: the token moves
+        assertThat(jdbc.queryForObject("SELECT user_id FROM device_tokens WHERE fcm_token = ?", UUID.class,
+                OWNER_TOKEN)).isEqualTo(mihai.id());
+
+        // Someone else cannot remove it; the holder can, and removing twice is fine.
+        unregisterDevice(owner, OWNER_TOKEN);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM device_tokens WHERE user_id IN (?, ?)", Long.class, owner.id(), mihai.id())).isEqualTo(1);
+        unregisterDevice(mihai, OWNER_TOKEN);
+        unregisterDevice(mihai, OWNER_TOKEN);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM device_tokens WHERE user_id IN (?, ?)", Long.class, owner.id(), mihai.id())).isZero();
+
+        mvc.perform(post("/api/v1/devices").contentType(MediaType.APPLICATION_JSON).content("{\"fcmToken\":\"x\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/devices").header("Authorization", owner.bearer())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"fcmToken\":\"short\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    private void registerDevice(TestUser user, String token) throws Exception {
+        mvc.perform(post("/api/v1/devices").header("Authorization", user.bearer())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"fcmToken\":\"" + token + "\"}"))
+                .andExpect(status().isNoContent());
+    }
+
+    private void unregisterDevice(TestUser user, String token) throws Exception {
+        mvc.perform(post("/api/v1/devices/unregister").header("Authorization", user.bearer())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"fcmToken\":\"" + token + "\"}"))
+                .andExpect(status().isNoContent());
+    }
     private static final double HOME_LAT = 44.4268;
     private static final double HOME_LON = 26.1025;
     /** About 1.5 km north of home: well outside its 150 m radius. */

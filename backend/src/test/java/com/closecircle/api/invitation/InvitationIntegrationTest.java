@@ -3,6 +3,11 @@ package com.closecircle.api.invitation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasSize;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -13,16 +18,96 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.closecircle.api.PostgresIntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.mail.MailSendException;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** SCRUM-12 and SCRUM-13 acceptance criteria, checked through the HTTP API against a real database. */
+@TestPropertySource(properties = "closecircle.mail.from=noreply@example.invalid")
 class InvitationIntegrationTest extends PostgresIntegrationTest {
+    @MockitoBean
+    private JavaMailSender mailSender;
+
+    // --- Invitation email: link + short code, redeemed in the app ---
+
+    @Test
+    void invitationEmailCarriesACodeThatJoinsTheGroup() throws Exception {
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+        String email = uniqueEmail("Sam");
+        TestUser sam = registerUser("Sam", email);
+        invite(owner, groupId, email).andExpect(status().isCreated());
+
+        var sent = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, timeout(5000)).send(sent.capture());
+        assertThat(sent.getValue().getTo()).containsExactly(email);
+        String text = sent.getValue().getText();
+        Matcher m = Pattern.compile("[A-Z2-9]{5}-[A-Z2-9]{5}").matcher(text);
+        assertThat(m.find()).isTrue();
+        String code = m.group();
+        assertThat(text).contains("/invite?code=" + code);
+
+        // The code is not stored: only its hash is.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM invitations WHERE token_hash = ?", Long.class, code))
+                .isZero();
+
+        redeem(sam, code.toLowerCase().replace("-", " ")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.groupId").value(groupId.toString()));
+        redeem(sam, code).andExpect(status().isConflict()); // already a member / already answered
+    }
+
+    @Test
+    void aCodeOnlyWorksForTheInvitedAccount() throws Exception {
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+        String email = uniqueEmail("Sam");
+        registerUser("Sam", email);
+        TestUser kim = registerUser("Kim");
+        invite(owner, groupId, email).andExpect(status().isCreated());
+        var sent = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mailSender, timeout(5000)).send(sent.capture());
+        Matcher m = Pattern.compile("[A-Z2-9]{5}-[A-Z2-9]{5}").matcher(sent.getValue().getText());
+        assertThat(m.find()).isTrue();
+
+        redeem(kim, m.group()).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("INVITATION_NOT_FOUND"));
+        redeem(kim, "ZZZZZ-ZZZZZ").andExpect(status().isNotFound());
+        postJson("/api/v1/invitations/redeem", Map.of("code", "ZZZZZ-ZZZZZ")).andExpect(status().isUnauthorized());
+        postJsonAs(kim, "/api/v1/invitations/redeem", Map.of("code", " ")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void aMailFailureDoesNotFailTheInvitation() throws Exception {
+        doThrow(new MailSendException("smtp down")).when(mailSender).send(any(SimpleMailMessage.class));
+        TestUser owner = registerUser("Owner");
+        UUID groupId = createGroup(owner, "Family");
+
+        invite(owner, groupId, uniqueEmail("Sam")).andExpect(status().isCreated());
+        verify(mailSender, timeout(5000)).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    void theEmailLinkRedirectsToTheAppWithoutASession() throws Exception {
+        mvc.perform(get("/invite").param("code", "k7m2q-9xh4t<script>"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "closecircle://invite?code=k7m2q-9xh4tscript"));
+        mvc.perform(get("/invite")).andExpect(status().isBadRequest());
+    }
+
+    private ResultActions redeem(TestUser user, String code) throws Exception {
+        return postJsonAs(user, "/api/v1/invitations/redeem", Map.of("code", code));
+    }
 
     // --- Criterion 1: a member (owner/admin) can send an invitation to another user ---
 

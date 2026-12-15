@@ -538,5 +538,43 @@
     "schema": "Problem",
     "valid": false,
     "payload": null
+  },
+  {
+    "name": "device token",
+    "schema": "DeviceTokenRequest",
+    "valid": true,
+    "payload": {
+      "fcmToken": "fcm-registration-token-from-firebase-messaging"
+    }
+  },
+  {
+    "name": "device token too short",
+    "schema": "DeviceTokenRequest",
+    "valid": false,
+    "payload": {
+      "fcmToken": "short"
+    }
+  },
+  {
+    "name": "device token missing",
+    "schema": "DeviceTokenRequest",
+    "valid": false,
+    "payload": {}
+  },
+  {
+    "name": "invitation code",
+    "schema": "RedeemInvitationRequest",
+    "valid": true,
+    "payload": {
+      "code": "K7M2Q-9XH4T"
+    }
+  },
+  {
+    "name": "empty invitation code",
+    "schema": "RedeemInvitationRequest",
+    "valid": false,
+    "payload": {
+      "code": ""
+    }
   }
 ]

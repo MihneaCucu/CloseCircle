@@ -52,6 +52,15 @@ interface CloseCircleApi {
     /** Closes the invitation without joining. Same error codes as [acceptInvitation], except ALREADY_MEMBER. */
     suspend fun declineInvitation(invitationId: String)
 
+    /** Joins the group with the code from the invitation email. Same error codes as [acceptInvitation]. */
+    suspend fun redeemInvitation(code: String)
+
+    /** Tells the server where to push for the signed-in user; safe to repeat. */
+    suspend fun registerDevice(fcmToken: String)
+
+    /** Stops pushes to this device for the signed-in user (call before signing out). */
+    suspend fun unregisterDevice(fcmToken: String)
+
     /** The group's zones, newest first. Any member may read them. */
     suspend fun zones(groupId: String): List<ZoneDto>
 
@@ -132,6 +141,15 @@ class HttpCloseCircleApi(private val client: ApiClient) : CloseCircleApi {
 
     override suspend fun declineInvitation(invitationId: String) =
         client.send("POST", "/api/v1/invitations/$invitationId/decline") { }
+
+    override suspend fun redeemInvitation(code: String) =
+        client.send("POST", "/api/v1/invitations/redeem", json.encodeToString(CodeRequest(code))) { }
+
+    override suspend fun registerDevice(fcmToken: String) =
+        client.send("POST", "/api/v1/devices", json.encodeToString(DeviceTokenRequest(fcmToken))) { }
+
+    override suspend fun unregisterDevice(fcmToken: String) =
+        client.send("POST", "/api/v1/devices/unregister", json.encodeToString(DeviceTokenRequest(fcmToken))) { }
 
     // shortcut: first page only (up to 100 zones per group); follow nextCursor if a group ever needs more
     override suspend fun zones(groupId: String): List<ZoneDto> =

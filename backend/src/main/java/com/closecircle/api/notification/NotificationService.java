@@ -9,10 +9,12 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.closecircle.api.error.ApiProblem;
 import com.closecircle.api.pagination.PageResponse;
+import com.closecircle.api.push.PushSender;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +23,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Stored notifications (phase 1 of docs/notification-analysis.md): the row is the source of truth, and the app
@@ -43,9 +47,12 @@ public class NotificationService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
 
-    public NotificationService(JdbcTemplate jdbc, ObjectMapper json) {
+    private final PushSender push;
+
+    public NotificationService(JdbcTemplate jdbc, ObjectMapper json, PushSender push) {
         this.jdbc = jdbc;
         this.json = json;
+        this.push = push;
     }
 
     /**
@@ -75,14 +82,31 @@ public class NotificationService {
             throw new IllegalStateException("Cannot write a notification payload", e);
         }
         String dedupeKey = type + ":" + zoneId + ":" + memberId + ":" + version;
-        jdbc.update("""
+        // RETURNING: only rows really inserted get a push (a replayed change inserts nothing).
+        Map<UUID, UUID> inserted = new java.util.HashMap<>();
+        jdbc.query("""
                 INSERT INTO notifications (group_id, recipient_user_id, notification_type, payload, created_at,
                                            event_at, dedupe_key)
                 SELECT ?, m.user_id, ?, ?::jsonb, ?, ?, ?
                 FROM group_members m
                 WHERE m.group_id = ? AND m.user_id <> ?
                 ON CONFLICT (recipient_user_id, dedupe_key) DO NOTHING
-                """, groupId, type.name(), payload, utc(createdAt), utc(at), dedupeKey, groupId, memberId);
+                RETURNING recipient_user_id, notification_id
+                """, rs -> {
+                    inserted.put(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class));
+                }, groupId, type.name(), payload, utc(createdAt), utc(at), dedupeKey, groupId, memberId);
+        if (inserted.isEmpty()) {
+            return;
+        }
+        // Same sentence the app builds for the Alerte row.
+        String sentence = displayName + (type == NotificationType.ZONE_ENTRY ? " a ajuns la " : " a plecat de la ") + zoneName;
+        // After commit, so the push never announces a notification that was rolled back.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                push.send(inserted, sentence, at.toEpochMilli());
+            }
+        });
     }
 
     /** More than {@link #DELAYED_AFTER} between the event and the notification; exactly 15 minutes is still on time. */

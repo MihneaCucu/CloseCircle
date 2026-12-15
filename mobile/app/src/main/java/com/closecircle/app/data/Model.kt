@@ -1,5 +1,7 @@
 package com.closecircle.app.data
 
+import com.closecircle.app.domain.clockText
+
 enum class DurId(val minutes: Int?) {
     H1(60), H4(240), H8(480), ALWAYS(null), CUSTOM(null)
 }
@@ -88,4 +90,15 @@ data class AlertItem(
 /** Shows new alerts outside the app (Android notifications). Replaced by a fake in tests. */
 fun interface AlertNotifier {
     fun show(alerts: List<AlertItem>)
+}
+
+/**
+ * The alert a push message stands for (data keys: notificationId, title, eventAt in epoch milliseconds), or null when
+ * it is not one of ours. Same ID as the polled alert, so the system notification is shown once either way.
+ */
+fun alertFromPush(data: Map<String, String>): AlertItem? {
+    val id = data["notificationId"]?.takeIf { it.isNotBlank() } ?: return null
+    val title = data["title"]?.takeIf { it.isNotBlank() } ?: return null
+    val at = data["eventAt"]?.toLongOrNull() ?: System.currentTimeMillis()
+    return AlertItem(id, AlertKind.ARRIVE, who = title, verb = "", what = "", tail = "", meta = clockText(at), delayMin = 0, at = at, unread = true)
 }

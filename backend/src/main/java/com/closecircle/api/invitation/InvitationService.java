@@ -36,9 +36,11 @@ public class InvitationService {
     private final UserRepository users;
     private final GroupAccess access;
     private final JdbcTemplate jdbc;
+    private final InvitationMailer mailer;
 
     public InvitationService(InvitationRepository invitations, UserRepository users, GroupAccess access,
-            JdbcTemplate jdbc) {
+            JdbcTemplate jdbc, InvitationMailer mailer) {
+        this.mailer = mailer;
         this.invitations = invitations;
         this.users = users;
         this.access = access;
@@ -62,16 +64,33 @@ public class InvitationService {
                 WHERE group_id = ? AND lower(invitee_email) = lower(?) AND status = 'PENDING' AND expires_at <= ?
                 """, groupId, email, utc(now));
 
-        var invitation = new Invitation(groupId, inviterId, email, InvitationTokens.hash(InvitationTokens.newToken()),
-                now, now.plus(LIFETIME));
+        String code = InvitationTokens.newToken();
+        var invitation = new Invitation(groupId, inviterId, email, InvitationTokens.hash(code), now,
+                now.plus(LIFETIME));
         try {
             invitations.saveAndFlush(invitation);
         } catch (DataIntegrityViolationException e) {
             // V4's unique index: this email already has a pending invitation to this group (also catches races).
             throw new InvitationAlreadyPendingException();
         }
+        // Async and best effort: a mail problem never fails the invitation, which is also shown in the app.
+        mailer.send(email, users.findById(inviterId).map(User::getDisplayName).orElse("Cineva"),
+                jdbc.queryForObject("SELECT name FROM groups WHERE group_id = ?", String.class, groupId),
+                InvitationTokens.display(code));
         return new InvitationResponse(invitation.getId(), groupId, email, InvitationStatus.PENDING,
                 invitation.getCreatedAt(), invitation.getExpiresAt());
+    }
+
+    /**
+     * Joins the group with the code from the invitation email. Same rules as {@link #accept}: the invitation must
+     * have been sent to the caller's account email, otherwise it is "not found", exactly like an unknown code.
+     */
+    @Transactional
+    public MembershipResponse redeem(String code, UUID userId) {
+        UUID invitationId = jdbc.query("SELECT invitation_id FROM invitations WHERE token_hash = ?",
+                (row, n) -> row.getObject(1, UUID.class), InvitationTokens.hash(InvitationTokens.normalize(code)))
+                .stream().findFirst().orElseThrow(InvitationNotFoundException::new);
+        return accept(invitationId, userId);
     }
 
     /** The group's invitations for its owner/admins, newest first. Shows whether each one is still pending. */
